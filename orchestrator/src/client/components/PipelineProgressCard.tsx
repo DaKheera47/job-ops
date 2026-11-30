@@ -25,8 +25,10 @@ export interface PipelineProgressCardProps {
   elapsedSeconds?: number;
   solvingExtractor?: string | null;
   skippingExtractor?: string | null;
+  cancellingExtractor?: string | null;
   onSolveChallenge?: (extractorId: string) => void;
   onSkipChallengeSearch?: (extractorId: string) => void;
+  onCancelChallengeSource?: (extractorId: string) => void;
   resumingScoring?: boolean;
   onResumeScoring?: () => void;
 }
@@ -171,8 +173,10 @@ export const PipelineProgressCard = ({
   elapsedSeconds,
   solvingExtractor = null,
   skippingExtractor = null,
+  cancellingExtractor = null,
   onSolveChallenge = () => {},
   onSkipChallengeSearch = () => {},
+  onCancelChallengeSource,
   resumingScoring = false,
   onResumeScoring,
 }: PipelineProgressCardProps) => {
@@ -188,8 +192,10 @@ export const PipelineProgressCard = ({
         challenges={progress.pendingChallenges}
         solvingExtractor={solvingExtractor}
         skippingExtractor={skippingExtractor}
+        cancellingExtractor={cancellingExtractor}
         onSolveChallenge={onSolveChallenge}
         onSkipChallengeSearch={onSkipChallengeSearch}
+        onCancelChallengeSource={onCancelChallengeSource}
       />
     );
   }

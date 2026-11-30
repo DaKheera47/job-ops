@@ -6,6 +6,7 @@ import { createLaunchOptions } from "./launch.js";
 export type SolverResult =
   | { status: "solved"; cookiesSaved: number }
   | { status: "timeout" }
+  | { status: "cancelled" }
   | { status: "error"; message: string };
 
 function noReusableCookiesError(): SolverResult {
@@ -52,12 +53,14 @@ const SOLVED_PAGE = `data:text/html,${encodeURIComponent(`<!DOCTYPE html>
  * @param extractorId - Used to namespace the saved cookies
  * @param storageDir - Where to save cookies (e.g. "./storage")
  * @param timeoutMs - Max time to wait for the human (default 5 minutes)
+ * @param signal - Aborts an in-flight solve (cancel-challenge-source)
  */
 export async function solveChallenge(
   url: string,
   extractorId: string,
   storageDir: string,
   timeoutMs = 5 * 60 * 1000,
+  signal?: AbortSignal,
 ): Promise<SolverResult> {
   let context: BrowserContext | undefined;
   let browser:
@@ -65,6 +68,7 @@ export async function solveChallenge(
     | undefined;
 
   try {
+    if (signal?.aborted) return { status: "cancelled" };
     const { firefox } = await import("playwright");
     // Always headed — the whole point is a human needs to see the challenge
     // and click through it. The solved cf_clearance cookie is tied to this
@@ -79,6 +83,7 @@ export async function solveChallenge(
       waitUntil: "domcontentloaded",
       timeout: 30_000,
     });
+    if (signal?.aborted) return { status: "cancelled" };
 
     // A clear page without a reusable cookie cannot fix a challenged HTTP
     // extractor. Do not report success and retry with the old cookie jar.
@@ -99,6 +104,7 @@ export async function solveChallenge(
 
     while (Date.now() - start < timeoutMs) {
       await page.waitForTimeout(pollInterval);
+      if (signal?.aborted) return { status: "cancelled" };
 
       if (!(await isChallengePage(page))) {
         const cookiesSaved = await saveReusableCookies(
@@ -114,6 +120,7 @@ export async function solveChallenge(
 
     return { status: "timeout" };
   } catch (error) {
+    if (signal?.aborted) return { status: "cancelled" };
     return {
       status: "error",
       message: error instanceof Error ? error.message : String(error),

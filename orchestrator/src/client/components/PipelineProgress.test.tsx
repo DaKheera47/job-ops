@@ -15,14 +15,24 @@ const apiMock = vi.hoisted(() => ({
   getPipelineProgressSnapshot: vi.fn(),
   prepareChallengeViewer: vi.fn(),
   resumePipelineScoring: vi.fn(),
+  skipPipelineChallengeSearch: vi.fn(),
   solvePipelineChallenge: vi.fn(),
+  cancelPipelineChallengeSource: vi.fn(),
 }));
 
 vi.mock("@client/api", () => apiMock);
 vi.mock("@/client/lib/sse", () => ({
   subscribeToEventSource: sseMock.subscribeToEventSource,
 }));
+vi.mock("@/lib/analytics", () => ({
+  trackProductEvent: vi.fn(),
+}));
+vi.mock("@/client/lib/error-toast", () => ({
+  showErrorToast: vi.fn(),
+}));
 
+import { showErrorToast } from "@/client/lib/error-toast";
+import { trackProductEvent } from "@/lib/analytics";
 import { PipelineProgress } from "./PipelineProgress";
 
 const fanout = {
@@ -83,6 +93,10 @@ describe("PipelineProgress", () => {
     apiMock.resumePipelineScoring.mockReset();
     apiMock.resumePipelineScoring.mockResolvedValue({ resolved: true });
     apiMock.solvePipelineChallenge.mockReset();
+    apiMock.skipPipelineChallengeSearch.mockReset();
+    apiMock.cancelPipelineChallengeSource.mockReset();
+    vi.mocked(trackProductEvent).mockReset();
+    vi.mocked(showErrorToast).mockReset();
   });
 
   afterEach(() => {
@@ -263,6 +277,119 @@ describe("PipelineProgress", () => {
     expect(viewerWindow.location.href).toBe("/challenge-viewer/solved");
     expect(viewerWindow.close).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    expect(viewerWindow.close).toHaveBeenCalledOnce();
+  });
+
+  it("cancels a challenge source and reports analytics", async () => {
+    apiMock.cancelPipelineChallengeSource.mockResolvedValue({
+      status: "cancelled",
+      extractorId: "gradcracker",
+      remaining: 0,
+      wasSolving: false,
+    });
+
+    render(<PipelineProgress isRunning />);
+    act(() =>
+      sseMock.handlers?.onMessage({
+        ...baseProgress,
+        step: "challenge_required",
+        pendingChallenges: [
+          {
+            extractorId: "gradcracker",
+            extractorName: "Gradcracker",
+            url: "https://example.com/challenge",
+            sources: ["gradcracker"],
+          },
+        ],
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel source" }));
+    });
+
+    expect(apiMock.cancelPipelineChallengeSource).toHaveBeenCalledWith(
+      "gradcracker",
+    );
+    expect(trackProductEvent).toHaveBeenCalledWith(
+      "jobs_pipeline_source_cancelled",
+      {
+        extractor_id: "gradcracker",
+        was_solving: false,
+        remaining_checks: 0,
+      },
+    );
+  });
+
+  it("shows an error toast and skips analytics when cancelling a source fails", async () => {
+    const failure = new Error("cancel failed");
+    apiMock.cancelPipelineChallengeSource.mockRejectedValueOnce(failure);
+
+    render(<PipelineProgress isRunning />);
+    act(() =>
+      sseMock.handlers?.onMessage({
+        ...baseProgress,
+        step: "challenge_required",
+        pendingChallenges: [
+          {
+            extractorId: "gradcracker",
+            extractorName: "Gradcracker",
+            url: "https://example.com/challenge",
+            sources: ["gradcracker"],
+          },
+        ],
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel source" }));
+    });
+
+    expect(trackProductEvent).not.toHaveBeenCalled();
+    expect(vi.mocked(showErrorToast)).toHaveBeenCalledWith(
+      failure,
+      "Failed to cancel source",
+    );
+  });
+
+  it("closes the viewer tab without a toast when a solve is cancelled", async () => {
+    const viewerWindow = {
+      opener: null,
+      location: { href: "" },
+      close: vi.fn(),
+    } as unknown as Window;
+    vi.spyOn(window, "open").mockReturnValue(viewerWindow);
+    apiMock.prepareChallengeViewer.mockResolvedValue({
+      available: true,
+      viewerUrl: "/challenge-viewer/session/token/vnc.html",
+      reason: null,
+    });
+    apiMock.solvePipelineChallenge.mockResolvedValue({
+      status: "cancelled",
+      extractorId: "hiringcafe",
+    });
+
+    render(<PipelineProgress isRunning />);
+    act(() =>
+      sseMock.handlers?.onMessage({
+        ...baseProgress,
+        step: "challenge_required",
+        pendingChallenges: [
+          {
+            extractorId: "hiringcafe",
+            extractorName: "Hiring Cafe",
+            url: "https://hiringcafe.com/job/req-1",
+            sources: ["hiringcafe"],
+          },
+        ],
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Solve" }));
+    });
+
+    expect(viewerWindow.location.href).not.toBe("/challenge-viewer/solved");
     expect(viewerWindow.close).toHaveBeenCalledOnce();
   });
 });
