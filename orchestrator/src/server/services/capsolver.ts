@@ -34,7 +34,6 @@ export class CapsolverError extends Error {}
 function apiFailure(code?: string | null): CapsolverError {
   switch (code) {
     case "ERROR_KEY_DENIED_ACCESS":
-    case "ERROR_KEY_DOES_NOT_EXIST":
       return new CapsolverError("CapSolver rejected CAPSOLVER_API_KEY.");
     case "ERROR_ZERO_BALANCE":
       return new CapsolverError("CapSolver has insufficient balance.");

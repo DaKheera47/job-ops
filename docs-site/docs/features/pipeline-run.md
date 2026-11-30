@@ -161,12 +161,12 @@ through the active search term, location, and job board one value at a time.
   remaining extractors continue instead of leaving the run stuck indefinitely.
 
 Administrators can configure automatic Cloudflare solving with
-`CAPSOLVER_API_KEY` and `CAPSOLVER_PROXY`. With a non-empty key, the run shows
+`CAPSOLVER_API_KEY` and `CAPSOLVER_PROXY`. With both set, the run shows
 automatic progress and never asks users to select **Solve**, including when the
 solver fails. Failed or unsupported checks are recorded as source errors; jobs
 already found are retained and other sources can finish. If no jobs were found
-and an automatic check failed, the run reports a failure. Without a key, the
-manual behavior above remains the default.
+and an automatic check failed, the run reports a failure. If either variable is
+missing, the manual behavior above remains the default.
 
 See [automatic browser checks](/docs/next/getting-started/automatic-browser-checks)
 for setup, supported checks, and costs.

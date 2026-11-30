@@ -8,9 +8,9 @@ sidebar_position: 7
 ## What it is
 
 JobOps can use CapSolver to resolve full-page Cloudflare checks for Gradcracker
-and Hiring Cafe. A non-empty `CAPSOLVER_API_KEY` enables automatic mode for the
-whole server, including hosted workspaces. The default is the existing manual
-browser flow.
+and Hiring Cafe. Setting both `CAPSOLVER_API_KEY` and `CAPSOLVER_PROXY` enables
+automatic mode for the whole server, including hosted workspaces. The default is
+the existing manual browser flow.
 
 ## Why it exists
 
@@ -29,7 +29,7 @@ invalid, the balance is empty, or a check cannot be solved.
 
 2. Use a static or sticky HTTP(S) proxy. Keep its egress IP stable across the
    solve and the subsequent search. CapSolver recommends a sticky session of
-   at least three minutes. A key alone cannot solve full-page Cloudflare checks.
+   at least three minutes. A key without a proxy leaves manual solving on.
 3. Recreate the container to load the environment:
 
    ```bash
@@ -42,8 +42,8 @@ invalid, the balance is empty, or a check cannot be solved.
    Gradcracker uses its HTTP path rather than launching a manual browser, even
    if `GRADCRACKER_FORCE_BROWSER=1` is set.
 
-Remove the key or leave it blank to restore manual solving. Whitespace-only
-keys count as unset. These credentials are configured only through the server
+Remove either variable or leave it blank to restore manual solving.
+Whitespace-only values count as unset. These credentials are configured only through the server
 environment; they are not exposed in browser settings or progress events.
 
 CapSolver is a paid external service billed to the configured account. Each
@@ -62,10 +62,10 @@ The integration follows CapSolver's
 
 ## Common problems
 
-- **No proxy configured:** full-page Cloudflare solving needs both environment
-  variables. JobOps records a source error instead of asking the user to solve.
+- **Solve still appears:** automatic mode needs both environment variables. With
+  only the key set, JobOps keeps the manual flow.
 - **Invalid key or insufficient balance:** check the server configuration and
-  CapSolver account. No manual prompt is shown while a key is configured.
+  CapSolver account. No manual prompt is shown while automatic mode is on.
 - **A check keeps returning:** confirm a stable proxy IP and that the proxy is
   usable by both JobOps and CapSolver. After three attempts, that board stops
   retrying for this run. Collected jobs and other sources are retained.

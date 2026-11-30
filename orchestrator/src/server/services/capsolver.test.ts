@@ -52,6 +52,10 @@ it("solves through CapSolver and saves clearance for the workspace retry", async
     );
   await solveWithCapsolver(args);
   expect(mock.fetch).toHaveBeenCalledTimes(2);
+  // CapSolver documents scheme://user:pass@host:port with no trailing slash.
+  expect(JSON.parse(mock.fetch.mock.calls[0][1].body).task.proxy).toBe(
+    "http://user:secret@proxy.example:8080",
+  );
   expect(saveClearanceCookies).toHaveBeenCalledWith(
     args.extractorId,
     args.url,

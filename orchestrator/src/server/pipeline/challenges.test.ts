@@ -77,6 +77,7 @@ describe.sequential("pipeline challenge handling", () => {
     "retry limit",
   ])("handles automatic checks without manual prompts: %s", async (outcome) => {
     vi.stubEnv("CAPSOLVER_API_KEY", "key");
+    vi.stubEnv("CAPSOLVER_PROXY", "http://proxy.example:8080");
     vi.stubEnv("JOBOPS_APP_MODE", "hosted");
     vi.stubEnv("JOBOPS_HOSTED_TENANT_ID", "tenant-a");
     const pipeline = await import("./orchestrator");
@@ -147,6 +148,59 @@ describe.sequential("pipeline challenge handling", () => {
       ).toContain(
         outcome === "failed" ? "insufficient balance" : "retry limit reached",
       );
+  });
+
+  it("ends as cancelled, not as a source error, when cancel arrives during an automatic solve", async () => {
+    vi.stubEnv("CAPSOLVER_API_KEY", "key");
+    vi.stubEnv("CAPSOLVER_PROXY", "http://proxy.example:8080");
+    vi.stubEnv("JOBOPS_APP_MODE", "hosted");
+    vi.stubEnv("JOBOPS_HOSTED_TENANT_ID", "tenant-a");
+    const pipeline = await import("./orchestrator");
+    const solver = await import("../services/capsolver");
+    const steps = await import("./steps");
+    const pipelineRepo = await import("../repositories/pipeline");
+    const { runWithRequestContext } = await import("@infra/request-context");
+    vi.mocked(steps.discoverJobsStep)
+      .mockReset()
+      .mockResolvedValue({
+        discoveredJobs: [],
+        sourceErrors: [],
+        pendingChallenges: [challenge],
+      });
+    vi.mocked(solver.solveWithCapsolver)
+      .mockReset()
+      .mockImplementation(
+        ({ signal }) =>
+          new Promise<void>((_, reject) => {
+            signal.addEventListener("abort", () =>
+              reject(new solver.CapsolverError("CapSolver solve cancelled.")),
+            );
+          }),
+      );
+
+    await runWithRequestContext(
+      { tenantId: "tenant-a", userId: "user-a" },
+      async () => {
+        const run = pipeline.runPipeline({ sources: ["gradcracker"] });
+        await vi.waitFor(() =>
+          expect(solver.solveWithCapsolver).toHaveBeenCalled(),
+        );
+        expect(pipeline.requestPipelineCancel().accepted).toBe(true);
+        const result = await run;
+
+        expect(result.success).toBe(false);
+        expect(solver.solveWithCapsolver).toHaveBeenCalledTimes(1);
+        expect(steps.discoverJobsStep).toHaveBeenCalledTimes(1);
+        expect(steps.importJobsStep).not.toHaveBeenCalled();
+        expect(pipelineRepo.updatePipelineRun).toHaveBeenCalledWith(
+          "run-challenge-1",
+          expect.objectContaining({ status: "cancelled" }),
+        );
+        expect(
+          JSON.stringify(vi.mocked(pipelineRepo.updatePipelineRun).mock.calls),
+        ).not.toContain("solve cancelled");
+      },
+    );
   });
 
   it("asks again when a different search challenge appears after a solve", async () => {

@@ -1,6 +1,12 @@
-/** Server/extractor configuration only; never expose solver credentials to clients. */
+/**
+ * Server/extractor configuration only; never expose solver credentials to clients.
+ * Every supported solve needs a proxy, so a key alone keeps the manual flow.
+ */
 export function isCapsolverConfigured(): boolean {
-  return Boolean(process.env.CAPSOLVER_API_KEY?.trim());
+  return Boolean(
+    process.env.CAPSOLVER_API_KEY?.trim() &&
+      process.env.CAPSOLVER_PROXY?.trim(),
+  );
 }
 
 export function getCapsolverProxyUrl(): string | undefined {
@@ -18,7 +24,8 @@ export function getCapsolverProxyUrl(): string | undefined {
     ) {
       throw new Error();
     }
-    return url.toString();
+    // URL#toString() appends "/", which CapSolver's proxy format does not show.
+    return raw;
   } catch {
     // Proxy URLs can contain credentials. Never include the input in errors.
     throw new Error("CAPSOLVER_PROXY must be an HTTP(S) proxy URL.");
