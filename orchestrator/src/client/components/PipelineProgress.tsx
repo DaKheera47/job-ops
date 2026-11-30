@@ -1,4 +1,5 @@
 import {
+  cancelPipelineChallengeSource,
   getPipelineProgressSnapshot,
   prepareChallengeViewer,
   resumePipelineScoring,
@@ -10,6 +11,7 @@ import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { showErrorToast } from "@/client/lib/error-toast";
 import { subscribeToEventSource } from "@/client/lib/sse";
+import { trackProductEvent } from "@/lib/analytics";
 import { PipelineFanoutCard } from "./PipelineFanoutCard";
 import { PipelineProgressCard } from "./PipelineProgressCard";
 
@@ -33,6 +35,9 @@ export const PipelineProgress: React.FC<PipelineProgressProps> = ({
   const [skippingExtractor, setSkippingExtractor] = useState<string | null>(
     null,
   );
+  const [cancellingExtractor, setCancellingExtractor] = useState<string | null>(
+    null,
+  );
   const [resumingScoring, setResumingScoring] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -49,8 +54,10 @@ export const PipelineProgress: React.FC<PipelineProgressProps> = ({
       } else {
         viewerWindow?.close();
       }
-      await solvePipelineChallenge(extractorId);
-      if (viewerWindow && !viewerWindow.closed) {
+      const result = await solvePipelineChallenge(extractorId);
+      if (result.status === "cancelled") {
+        viewerWindow?.close();
+      } else if (viewerWindow && !viewerWindow.closed) {
         viewerWindow.location.href = "/challenge-viewer/solved";
         window.setTimeout(() => viewerWindow.close(), 3_000);
       }
@@ -72,6 +79,25 @@ export const PipelineProgress: React.FC<PipelineProgressProps> = ({
       setSkippingExtractor(null);
     }
   }, []);
+
+  const handleCancelChallengeSource = useCallback(
+    async (extractorId: string) => {
+      setCancellingExtractor(extractorId);
+      try {
+        const result = await cancelPipelineChallengeSource(extractorId);
+        trackProductEvent("jobs_pipeline_source_cancelled", {
+          extractor_id: extractorId,
+          was_solving: result.wasSolving,
+          remaining_checks: result.remaining,
+        });
+      } catch (error) {
+        showErrorToast(error, "Failed to cancel source");
+      } finally {
+        setCancellingExtractor(null);
+      }
+    },
+    [],
+  );
 
   const handleResumeScoring = useCallback(async () => {
     setResumingScoring(true);
@@ -194,8 +220,10 @@ export const PipelineProgress: React.FC<PipelineProgressProps> = ({
       challenges={progress.pendingChallenges}
       solvingExtractor={solvingExtractor}
       skippingExtractor={skippingExtractor}
+      cancellingExtractor={cancellingExtractor}
       onSolveChallenge={handleSolveChallenge}
       onSkipChallengeSearch={handleSkipChallengeSearch}
+      onCancelChallengeSource={handleCancelChallengeSource}
     />
   );
 };

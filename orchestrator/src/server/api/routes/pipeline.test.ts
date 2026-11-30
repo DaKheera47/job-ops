@@ -27,6 +27,10 @@ vi.mock("@server/services/proximity-search", async (importOriginal) => ({
   resolveNearbyPlaceNames: mockResolveNearbyPlaceNames,
 }));
 
+vi.mock("browser-utils", () => ({
+  solveChallenge: vi.fn(),
+}));
+
 describe.sequential("Pipeline API routes", () => {
   let server: Server;
   let baseUrl: string;
@@ -1150,6 +1154,99 @@ describe.sequential("Pipeline API routes", () => {
     );
   });
 
+  it("answers cancelled when the source is cancelled mid-solve on the generic path", async () => {
+    const pipeline = await import("@server/pipeline/index");
+    const viewer = await import("@server/services/challenge-viewer");
+    const browserUtils = await import("browser-utils");
+    let solveAbort: AbortController | undefined;
+    vi.mocked(pipeline.getPendingChallenges).mockReturnValueOnce([
+      {
+        extractorId: "gradcracker",
+        extractorName: "Gradcracker",
+        url: "https://www.gradcracker.com/search",
+        sources: ["gradcracker"],
+      },
+    ]);
+    vi.mocked(pipeline.beginPipelineChallengeSolve).mockImplementationOnce(
+      (_extractorId, abortController) => {
+        solveAbort = abortController;
+        return vi.fn();
+      },
+    );
+    vi.mocked(viewer.ensureChallengeViewer).mockResolvedValueOnce({
+      available: true,
+    });
+    vi.mocked(browserUtils.solveChallenge).mockImplementationOnce(async () => {
+      solveAbort?.abort();
+      // Timeout on paper, but the aborted signal must take priority.
+      return { status: "timeout" };
+    });
+
+    const res = await fetch(`${baseUrl}/api/pipeline/solve-challenge`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ extractorId: "gradcracker" }),
+    });
+
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      data: { status: "cancelled", extractorId: "gradcracker" },
+    });
+    expect(pipeline.resolvePipelineChallenge).not.toHaveBeenCalled();
+  });
+
+  it("answers cancelled without waiting when the source is cancelled during the Hiring Cafe page read", async () => {
+    const pipeline = await import("@server/pipeline/index");
+    const browser = await import("@server/services/hiring-cafe-browser");
+    const viewer = await import("@server/services/challenge-viewer");
+    const url = "https://hiringcafe.com/job/req-1";
+    let solveAbort: AbortController | undefined;
+    vi.mocked(pipeline.getPendingChallenges).mockReturnValueOnce([
+      {
+        extractorId: "hiringcafe",
+        extractorName: "Hiring Cafe",
+        url,
+        sources: ["hiringcafe"],
+      },
+    ]);
+    vi.mocked(pipeline.beginPipelineChallengeSolve).mockImplementationOnce(
+      (_extractorId, abortController) => {
+        solveAbort = abortController;
+        return vi.fn();
+      },
+    );
+    vi.mocked(viewer.ensureChallengeViewer).mockResolvedValueOnce({
+      available: true,
+    });
+    vi.mocked(browser.hasHiringCafeBrowserChallenge)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    vi.mocked(browser.readHiringCafeBrowserPage).mockImplementationOnce(
+      async () => {
+        solveAbort?.abort();
+        return { status: 403, html: "<html></html>", challenged: true };
+      },
+    );
+
+    const res = await fetch(`${baseUrl}/api/pipeline/solve-challenge`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ extractorId: "hiringcafe" }),
+    });
+
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      data: { status: "cancelled", extractorId: "hiringcafe" },
+    });
+    expect(browser.waitForHiringCafeBrowserChallenge).not.toHaveBeenCalled();
+    expect(browser.closeHiringCafeBrowser).toHaveBeenCalled();
+    expect(pipeline.resolvePipelineChallenge).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid skip requests and unknown challenges with the API contract", async () => {
     const invalid = await fetch(
       `${baseUrl}/api/pipeline/skip-challenge-search`,
@@ -1184,6 +1281,62 @@ describe.sequential("Pipeline API routes", () => {
       ok: false,
       error: { code: "NOT_FOUND" },
     });
+  });
+
+  it("rejects invalid cancel-source requests and unknown challenges with the API contract", async () => {
+    const invalid = await fetch(
+      `${baseUrl}/api/pipeline/cancel-challenge-source`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      },
+    );
+    expect(invalid.status).toBe(400);
+
+    const missing = await fetch(
+      `${baseUrl}/api/pipeline/cancel-challenge-source`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ extractorId: "gradcracker" }),
+      },
+    );
+    const missingBody = await missing.json();
+    expect(missing.status, JSON.stringify(missingBody)).toBe(404);
+    expect(missingBody).toMatchObject({
+      ok: false,
+      error: { code: "NOT_FOUND" },
+    });
+  });
+
+  it("cancels a challenged source and reports the remaining challenges", async () => {
+    const pipeline = await import("@server/pipeline/index");
+    vi.mocked(pipeline.cancelPipelineChallengeSource).mockReturnValueOnce({
+      status: "cancelled",
+      remaining: 1,
+      wasSolving: true,
+    });
+
+    const res = await fetch(`${baseUrl}/api/pipeline/cancel-challenge-source`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ extractorId: "gradcracker" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      data: {
+        status: "cancelled",
+        extractorId: "gradcracker",
+        remaining: 1,
+        wasSolving: true,
+      },
+    });
+    expect(pipeline.cancelPipelineChallengeSource).toHaveBeenCalledWith(
+      "gradcracker",
+    );
   });
 
   it("streams pipeline progress over SSE", async () => {
