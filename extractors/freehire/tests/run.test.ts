@@ -86,6 +86,37 @@ describe("FreeHire extractor", () => {
     );
   });
 
+  it("links through apply_url when the public API leaves url empty", () => {
+    const redirect =
+      "https://freehire.me/api/v1/go/software-engineer-glory-zj5meifq?src=web";
+    const job = mapFreeHireJob({
+      public_slug: "software-engineer-glory-zj5meifq",
+      url: "",
+      apply_url: redirect,
+      title: "Software Engineer",
+      company: "GLORY",
+    });
+    expect(job).toMatchObject({ jobUrl: redirect, applicationLink: redirect });
+    expect(job?.jobUrlDirect).toBeUndefined();
+    expect(
+      mapFreeHireJob({ url: "", apply_url: "", title: "X", company: "Y" }),
+    ).toBeNull();
+  });
+
+  it("searches titles only for pipeline runs, full text for other callers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ data: [] }));
+    await runFreeHire({ searchTerms: ["backend engineer"], fetchImpl: fetchMock });
+    await fetchFreeHirePage({
+      searchTerm: "backend engineer",
+      limit: 10,
+      fetchImpl: fetchMock,
+    });
+    const fields = fetchMock.mock.calls.map((call) =>
+      (call[0] as URL).searchParams.get("q_fields"),
+    );
+    expect(fields).toEqual(["title", null]);
+  });
+
   it("keeps only location evidence the display location supports", () => {
     const row = {
       url: "https://example.com/jobs/1",

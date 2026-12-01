@@ -36,6 +36,7 @@ export interface FetchFreeHirePageOptions {
   workplaceTypes?: Array<"remote" | "hybrid" | "onsite">;
   limit: number;
   offset?: number;
+  titleOnly?: boolean;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
@@ -107,7 +108,9 @@ export function mapFreeHireJob(value: unknown): CreateJobInput | null {
   const row = asRecord(value);
   const title = asString(row?.title);
   const employer = asString(row?.company);
-  const jobUrl = asHttpUrl(row?.url);
+  // The keyless API leaves `url` empty and links through `apply_url`, a freehire redirect to the posting.
+  const directUrl = asHttpUrl(row?.url);
+  const jobUrl = directUrl ?? asHttpUrl(row?.apply_url);
   if (!row || !title || !employer || !jobUrl) return null;
 
   const enrichment = asRecord(row.enrichment);
@@ -121,7 +124,7 @@ export function mapFreeHireJob(value: unknown): CreateJobInput | null {
     title,
     employer,
     jobUrl,
-    jobUrlDirect: jobUrl,
+    jobUrlDirect: directUrl,
     applicationLink: jobUrl,
     location: asString(row.location),
     locationEvidence: buildFreeHireLocationEvidence({
@@ -156,9 +159,11 @@ export function buildFreeHireSearchUrl(args: {
   workplaceTypes?: Array<"remote" | "hybrid" | "onsite">;
   limit: number;
   offset?: number;
+  titleOnly?: boolean;
 }): URL {
   const url = new URL(FREEHIRE_SEARCH_URL);
   url.searchParams.set("q", args.searchTerm);
+  if (args.titleOnly) url.searchParams.set("q_fields", "title");
   url.searchParams.set("description_format", "markdown");
   url.searchParams.set("sort", "posted_at");
   url.searchParams.set("order", "desc");
@@ -193,6 +198,7 @@ export async function fetchFreeHirePage(
       workplaceTypes: options.workplaceTypes,
       limit: requestedLimit,
       offset: requestedOffset,
+      titleOnly: options.titleOnly,
     }),
     {
       headers: { Accept: "application/json" },
@@ -257,6 +263,8 @@ export async function runFreeHire(
         locations: options.locations,
         workplaceTypes: options.workplaceTypes,
         limit: maxJobsPerTerm,
+        // Pipeline terms are job titles; matching descriptions too pulled in ~25% off-role postings.
+        titleOnly: true,
         fetchImpl: options.fetchImpl,
       });
 
