@@ -21,6 +21,8 @@ export interface RunFreeHireOptions {
   onProgress?: (event: FreeHireProgressEvent) => void;
   shouldCancel?: () => boolean;
   fetchImpl?: typeof fetch;
+  /** Wait before the one retry of a failed term (default 1s). */
+  retryDelayMs?: number;
 }
 
 export interface FreeHireResult {
@@ -168,10 +170,9 @@ export function buildFreeHireSearchUrl(args: {
   url.searchParams.set("sort", "posted_at");
   url.searchParams.set("order", "desc");
   url.searchParams.set("limit", String(Math.min(100, Math.max(1, args.limit))));
-  url.searchParams.set(
-    "offset",
-    String(Math.max(0, Math.floor(args.offset ?? 0))),
-  );
+  // Left out at 0: freehire rate-limits requests carrying `offset` separately (2 req/s per IP).
+  const offset = Math.max(0, Math.floor(args.offset ?? 0));
+  if (offset > 0) url.searchParams.set("offset", String(offset));
 
   const countryCode = getCountryIso2Code(args.selectedCountry);
   if (countryCode) url.searchParams.set("countries", countryCode);
@@ -222,6 +223,12 @@ export async function fetchFreeHirePage(
     seenUrls.add(job.jobUrl);
     jobs.push(job);
   }
+  if (payload.data.length > 0 && jobs.length === 0) {
+    // The API dropping a field once made every job unmappable, silently.
+    console.warn(
+      `FreeHire returned ${payload.data.length} jobs for "${options.searchTerm}" but none could be mapped`,
+    );
+  }
 
   const meta = asRecord(payload.meta);
   return {
@@ -243,6 +250,9 @@ export async function runFreeHire(
     : 50;
   const jobs: CreateJobInput[] = [];
   const seenUrls = new Set<string>();
+  const retryDelayMs = options.retryDelayMs ?? 1_000;
+  let failedTerms = 0;
+  let lastError = "";
 
   try {
     for (const [index, searchTerm] of searchTerms.entries()) {
@@ -257,19 +267,32 @@ export async function runFreeHire(
       });
 
       // ponytail: one API page per term; paginate if runs need more than 100 results per term.
-      const page = await fetchFreeHirePage({
-        searchTerm,
-        selectedCountry: options.selectedCountry,
-        locations: options.locations,
-        workplaceTypes: options.workplaceTypes,
-        limit: maxJobsPerTerm,
-        // Pipeline terms are job titles; matching descriptions too pulled in ~25% off-role postings.
-        titleOnly: true,
-        fetchImpl: options.fetchImpl,
-      });
+      const fetchPage = () =>
+        fetchFreeHirePage({
+          searchTerm,
+          selectedCountry: options.selectedCountry,
+          locations: options.locations,
+          workplaceTypes: options.workplaceTypes,
+          limit: maxJobsPerTerm,
+          // Pipeline terms are job titles; matching descriptions too pulled in ~25% off-role postings.
+          titleOnly: true,
+          fetchImpl: options.fetchImpl,
+        });
+      let page: FreeHirePage | null = null;
+      try {
+        page = await fetchPage().catch(async () => {
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          return fetchPage();
+        });
+      } catch (error) {
+        // One failed term shouldn't drop the jobs the other terms found.
+        failedTerms += 1;
+        lastError = error instanceof Error ? error.message : String(error);
+        console.warn(`FreeHire term "${searchTerm}" failed: ${lastError}`);
+      }
 
       let jobsFoundTerm = 0;
-      for (const job of page.jobs) {
+      for (const job of page?.jobs ?? []) {
         if (seenUrls.has(job.jobUrl)) continue;
         seenUrls.add(job.jobUrl);
         jobs.push(job);
@@ -285,6 +308,9 @@ export async function runFreeHire(
       });
     }
 
+    if (failedTerms > 0 && failedTerms === searchTerms.length) {
+      return { success: false, jobs: [], error: lastError };
+    }
     return { success: true, jobs };
   } catch (error) {
     return {

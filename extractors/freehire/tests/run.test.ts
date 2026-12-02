@@ -31,7 +31,8 @@ describe("FreeHire extractor", () => {
     expect(url.searchParams.get("work_mode")).toBe("remote,hybrid");
     expect(url.searchParams.get("description_format")).toBe("markdown");
     expect(url.searchParams.get("limit")).toBe("100");
-    expect(url.searchParams.get("offset")).toBe("0");
+    // offset=0 is left out: freehire rate-limits requests carrying offset separately.
+    expect(url.searchParams.has("offset")).toBe(false);
   });
 
   it("maps FreeHire fields into a normalized job", () => {
@@ -105,7 +106,10 @@ describe("FreeHire extractor", () => {
 
   it("searches titles only for pipeline runs, full text for other callers", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ data: [] }));
-    await runFreeHire({ searchTerms: ["backend engineer"], fetchImpl: fetchMock });
+    await runFreeHire({
+      searchTerms: ["backend engineer"],
+      fetchImpl: fetchMock,
+    });
     await fetchFreeHirePage({
       searchTerm: "backend engineer",
       limit: 10,
@@ -212,6 +216,56 @@ describe("FreeHire extractor", () => {
     expect(result.jobs).toHaveLength(1);
     const requestedUrl = fetchMock.mock.calls[0][0] as URL;
     expect(requestedUrl.searchParams.get("offset")).toBe("40");
+  });
+
+  it("retries a failed term once and keeps the other terms' jobs", async () => {
+    const row = (n: number) => ({
+      url: `https://example.com/jobs/${n}`,
+      title: "Software Engineer",
+      company: "Acme",
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({}, 429))
+      .mockResolvedValueOnce(jsonResponse({ data: [row(1)] }))
+      .mockResolvedValueOnce(jsonResponse({}, 503))
+      .mockResolvedValueOnce(jsonResponse({}, 503))
+      .mockResolvedValueOnce(jsonResponse({ data: [row(3)] }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await runFreeHire({
+      searchTerms: ["one", "two", "three"],
+      fetchImpl: fetchMock,
+      retryDelayMs: 0,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.jobs.map((job) => job.jobUrl)).toEqual([
+      "https://example.com/jobs/1",
+      "https://example.com/jobs/3",
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('term "two" failed'),
+    );
+    warn.mockRestore();
+  });
+
+  it("warns when a page has jobs but none can be mapped", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await fetchFreeHirePage({
+      searchTerm: "x",
+      limit: 10,
+      fetchImpl: vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ data: [{ title: "X", company: "Y", url: "" }] }),
+        ),
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("none could be mapped"),
+    );
+    warn.mockRestore();
   });
 
   it("returns a status-only error for failed upstream requests", async () => {
