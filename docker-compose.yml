@@ -95,6 +95,9 @@ services:
         - path: ./extractors/eurojobs/src
           target: /app/extractors/eurojobs/src
           action: sync+restart
+        - path: ./extractors/cerulean/src
+          target: /app/extractors/cerulean/src
+          action: sync+restart
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
