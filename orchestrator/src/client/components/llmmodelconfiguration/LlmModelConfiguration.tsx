@@ -105,6 +105,7 @@ export function LlmModelConfiguration({
   validationSlot,
   onCodexAuthStatusChange,
 }: LlmModelConfigurationProps) {
+  const [codexAuthenticated, setCodexAuthenticated] = useState(false);
   const [modelRefreshVersion, setModelRefreshVersion] = useState(0);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
@@ -124,6 +125,7 @@ export function LlmModelConfiguration({
   const deferredApiKey = useDeferredValue(apiKey.value);
   const supportsModelSuggestions =
     supportsLlmModelSuggestions(selectedProvider);
+  const needsCodexSignIn = deferredProvider === "codex" && !codexAuthenticated;
   const hasAvailableApiKey = providerConfig.requiresApiKey
     ? Boolean(deferredApiKey.trim() || apiKeyHint)
     : true;
@@ -150,7 +152,7 @@ export function LlmModelConfiguration({
       return;
     }
 
-    if (!hasAvailableApiKey) {
+    if (!hasAvailableApiKey || needsCodexSignIn) {
       setAvailableModels([]);
       setModelsError(null);
       setIsLoadingModels(false);
@@ -193,6 +195,7 @@ export function LlmModelConfiguration({
     deferredBaseUrl,
     deferredProvider,
     hasAvailableApiKey,
+    needsCodexSignIn,
     showApiKey,
     showBaseUrl,
     supportsModelSuggestions,
@@ -228,37 +231,35 @@ export function LlmModelConfiguration({
   const tailoringModel = selectedTailoringModel || previewDefaultModel;
   const projectSelectionModel =
     selectedProjectSelectionModel || previewDefaultModel;
-  const modelHelper: React.ReactNode = supportsModelSuggestions ? (
-    !hasAvailableApiKey ? (
-      `Add or save a ${providerConfig.label} API key to load available models.`
-    ) : isLoadingModels ? (
-      "Loading available models..."
-    ) : modelsError ? (
-      modelsError
-    ) : availableModels.length > 0 ? (
-      "Choose from the available text-generation models."
-    ) : requiresExplicitDefaultModel ? (
-      "No Ollama models were returned. Pull a model in Ollama, then choose it here before continuing."
-    ) : (
-      "No text-generation models were returned."
-    )
-  ) : isCodexProvider ? (
-    <>
-      Type the exact model name manually, or leave blank to use the{" "}
-      {providerConfig.label} default model.{" "}
-      <a
-        href="https://developers.openai.com/codex/models"
-        target="_blank"
-        rel="noreferrer"
-        className="text-foreground underline underline-offset-2"
-      >
-        find out what model name to use
-      </a>
-      .
-    </>
-  ) : (
-    `Type the exact model name manually, or leave blank to use the ${providerConfig.label} default model.`
-  );
+  let modelHelper: React.ReactNode = `Type the exact model name manually, or leave blank to use the ${providerConfig.label} default model.`;
+  if (needsCodexSignIn) {
+    modelHelper =
+      "Sign in to Codex to load the models available to this account.";
+  } else if (supportsModelSuggestions) {
+    if (!hasAvailableApiKey) {
+      modelHelper = `Add or save a ${providerConfig.label} API key to load available models.`;
+    } else if (isLoadingModels) {
+      modelHelper = "Loading available models...";
+    } else if (modelsError) {
+      modelHelper = modelsError;
+    } else if (isClaudeCliProvider) {
+      modelHelper =
+        "Suggested Claude Code models. Availability depends on your connected account.";
+    } else if (
+      isCodexProvider &&
+      availableModels.length > 0 &&
+      !availableModels.includes(previewDefaultModel)
+    ) {
+      modelHelper = `Codex model "${previewDefaultModel}" is unavailable for this connection. Choose a model from the list.`;
+    } else if (availableModels.length > 0) {
+      modelHelper = "Choose from the available text-generation models.";
+    } else if (requiresExplicitDefaultModel) {
+      modelHelper =
+        "No Ollama models were returned. Pull a model in Ollama, then choose it here before continuing.";
+    } else {
+      modelHelper = "No text-generation models were returned.";
+    }
+  }
   const defaultModelOptions = buildModelOptions({
     models: availableModels,
     emptyLabel: requiresExplicitDefaultModel
@@ -339,7 +340,10 @@ export function LlmModelConfiguration({
             {isCodexProvider ? (
               <CodexAuthPanel
                 isBusy={disabled}
-                onStatusChange={onCodexAuthStatusChange}
+                onStatusChange={(status) => {
+                  setCodexAuthenticated(status.authenticated);
+                  onCodexAuthStatusChange?.(status);
+                }}
               />
             ) : null}
             {isGeminiCliProvider ? <GeminiCliSetupHint /> : null}
@@ -407,6 +411,7 @@ export function LlmModelConfiguration({
               disabled ||
               isLoadingModels ||
               !hasAvailableApiKey ||
+              needsCodexSignIn ||
               deferredProvider !== selectedProvider ||
               (showBaseUrl && deferredBaseUrl !== baseUrl.value) ||
               (showApiKey && deferredApiKey !== apiKey.value)

@@ -305,6 +305,44 @@ describe("SettingsPage", () => {
     expect(toast.success).toHaveBeenCalledWith("Settings saved");
   });
 
+  it("loads models after Codex sign-in", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(
+      createAppSettings({
+        llmProvider: { value: "codex", default: "codex", override: "codex" },
+        model: {
+          value: "gpt-5.4-mini",
+          default: "gpt-6-luna",
+          override: "gpt-5.4-mini",
+        },
+      }),
+    );
+    vi.mocked(api.getCodexAuthStatus).mockResolvedValueOnce({
+      authenticated: true,
+      username: null,
+      validationMessage: null,
+      flowStatus: "idle",
+      loginInProgress: false,
+      verificationUrl: null,
+      userCode: null,
+      startedAt: null,
+      expiresAt: null,
+      flowMessage: null,
+    });
+    vi.mocked(api.getLlmModels).mockResolvedValueOnce([
+      "gpt-6-luna",
+      "gpt-6.1-terra",
+    ]);
+
+    renderPage();
+    await openModelSection();
+
+    await waitFor(() =>
+      expect(api.getLlmModels).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: "codex" }),
+      ),
+    );
+  });
+
   it("starts codex sign-in from model settings", async () => {
     vi.mocked(api.getSettings).mockResolvedValue(
       createAppSettings({
