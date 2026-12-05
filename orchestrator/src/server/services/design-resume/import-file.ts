@@ -2219,6 +2219,20 @@ export async function importDesignResumeFromFile(
       error: sanitizeUnknown(error),
     });
 
+    if (
+      (provider === "codex" || provider === "claude_cli") &&
+      error instanceof Error &&
+      /model_not_found|\bmodel\b[^.\n]{0,120}(?:not supported|not available|does not exist)/i.test(
+        error.message,
+      )
+    ) {
+      const model = runtime.model.replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 100);
+      const providerName = provider === "codex" ? "Codex" : "Claude Code";
+      throw upstreamError(
+        `${providerName} could not use model "${model}". Choose a model available to your connected account in AI settings, then retry the resume import.`,
+      );
+    }
+
     if (error instanceof AppError) {
       if (isFileCapabilityError(error.message)) {
         throw serviceUnavailable(

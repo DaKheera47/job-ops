@@ -384,8 +384,8 @@ describe("settingsRegistry helpers", () => {
       expect(getDefaultModelForProvider("gemini_cli")).toBe(
         "google/gemini-3-flash-preview",
       );
-      expect(getDefaultModelForProvider("claude_cli")).toBe("claude-sonnet-5");
-      expect(getDefaultModelForProvider("codex")).toBe("gpt-5.4-mini");
+      expect(getDefaultModelForProvider("claude_cli")).toBe("claude-haiku-5-5");
+      expect(getDefaultModelForProvider("codex")).toBe("gpt-6-luna");
       expect(getDefaultModelForProvider("ollama")).toBe("");
       expect(getDefaultModelForProvider("litellm")).toBe("");
       expect(getDefaultModelForProvider("openrouter")).toBe(
