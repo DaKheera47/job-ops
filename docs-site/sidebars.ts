@@ -58,6 +58,7 @@ const sidebars: SidebarsConfig = {
         "extractors/seek",
         "extractors/freehire",
         "extractors/eurojobs",
+        "extractors/workua",
         "extractors/manual",
         "extractors/ukvisajobs",
       ],
