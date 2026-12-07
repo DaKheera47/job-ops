@@ -143,7 +143,7 @@ export async function regenerateSummary(
 ): Promise<InvestigatorSummary> {
   const dossier = await dossierRepo.findById(dossierId);
   if (!dossier) throw notFound("Dossier not found");
-  const dossierRecord = dossier as Record<string, unknown>;
+  const dossierRecord = dossier as unknown as Record<string, unknown>;
   const industry =
     typeof dossierRecord.industry === "string" ? dossierRecord.industry : null;
   const notes =

@@ -244,16 +244,10 @@ describe("investigator summaryService", () => {
       updatedAt: "",
     })) as InvestigatorSource[];
 
-    const prompt = buildSummaryPrompt(
-      "Acme",
-      null,
-      sources,
-      "company_brief",
-      {
-        sourceLimit: 25,
-        excerptMaxChars: 900,
-      },
-    );
+    const prompt = buildSummaryPrompt("Acme", null, sources, "company_brief", {
+      sourceLimit: 25,
+      excerptMaxChars: 900,
+    });
 
     expect(prompt).toContain("[10]");
     expect(prompt).not.toContain("[11]");
@@ -293,7 +287,7 @@ describe("investigator summaryService", () => {
       createdAt: "",
       updatedAt: "",
     });
-    vi.mocked(timelineRepo.insertEvent).mockResolvedValue(undefined);
+    vi.mocked(timelineService.writeEvent).mockResolvedValue(undefined);
     vi.mocked(resolveLlmModel).mockResolvedValue("test-model");
     vi.mocked(createConfiguredLlmService).mockResolvedValue({
       callJson: vi.fn().mockResolvedValue({
@@ -311,11 +305,11 @@ describe("investigator summaryService", () => {
         hypothesesJson: [],
       }),
     );
-    expect(timelineRepo.insertEvent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventType: "summary_saved",
-        payload: expect.objectContaining({ generationFailed: true }),
-      }),
+    expect(timelineService.writeEvent).toHaveBeenCalledWith(
+      "dossier-1",
+      "summary_saved",
+      expect.objectContaining({ generationFailed: true }),
+      expect.anything(),
     );
   });
 });

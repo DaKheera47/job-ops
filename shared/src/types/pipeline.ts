@@ -1,11 +1,89 @@
 import type { ExtractorSourceId } from "../extractors";
 import type {
+  LocationInputMode,
   LocationMatchStrictness,
   LocationSearchScope,
 } from "../location-preferences";
 import type { Job, JobStatus } from "./jobs";
-import type { LocationIntent } from "./location";
+import type { LocationIntent, LocationProximity } from "./location";
 import type { PdfRenderer } from "./settings";
+
+export const MIN_PIPELINE_RUN_BUDGET = 300;
+export const MAX_PIPELINE_RUN_BUDGET = 1000;
+
+export function normalizePipelineRunBudget(value: number): number {
+  return Math.min(
+    MAX_PIPELINE_RUN_BUDGET,
+    Math.max(MIN_PIPELINE_RUN_BUDGET, Math.round(value)),
+  );
+}
+
+export interface ExtractorLimits {
+  jobspyResultsWanted: number;
+  gradcrackerMaxJobsPerTerm: number;
+  ukvisajobsMaxJobs: number;
+  adzunaMaxJobsPerTerm: number;
+  startupjobsMaxJobsPerTerm: number;
+  workingnomadsMaxJobsPerTerm: number;
+  jobindexMaxJobsPerTerm: number;
+  seekMaxJobsPerTerm: number;
+  naukriMaxJobsPerTerm: number;
+}
+
+export function deriveExtractorLimits(args: {
+  budget: number;
+  searchTerms: string[];
+  sources: readonly string[];
+}): ExtractorLimits {
+  const budget = normalizePipelineRunBudget(args.budget);
+  const termCount = Math.max(1, args.searchTerms.length);
+  const perTermSources = [
+    "indeed",
+    "linkedin",
+    "glassdoor",
+    "gradcracker",
+    "adzuna",
+    "hiringcafe",
+    "startupjobs",
+    "workingnomads",
+    "jobindex",
+    "seek",
+    "naukri",
+  ] as const;
+  const weightedContributors =
+    perTermSources.filter((source) => args.sources.includes(source)).length *
+      termCount +
+    (args.sources.includes("ukvisajobs") ? 1 : 0);
+
+  if (weightedContributors <= 0) {
+    return {
+      jobspyResultsWanted: budget,
+      gradcrackerMaxJobsPerTerm: budget,
+      ukvisajobsMaxJobs: budget,
+      adzunaMaxJobsPerTerm: budget,
+      startupjobsMaxJobsPerTerm: budget,
+      workingnomadsMaxJobsPerTerm: budget,
+      jobindexMaxJobsPerTerm: budget,
+      seekMaxJobsPerTerm: budget,
+      naukriMaxJobsPerTerm: budget,
+    };
+  }
+
+  const perUnit = Math.max(1, Math.floor(budget / weightedContributors));
+  const remainder = Math.max(0, budget - perUnit * weightedContributors);
+
+  return {
+    jobspyResultsWanted: perUnit,
+    gradcrackerMaxJobsPerTerm: perUnit,
+    ukvisajobsMaxJobs: Math.min(budget, perUnit + remainder),
+    adzunaMaxJobsPerTerm: perUnit,
+    startupjobsMaxJobsPerTerm: perUnit,
+    workingnomadsMaxJobsPerTerm: perUnit,
+    jobindexMaxJobsPerTerm: perUnit,
+    seekMaxJobsPerTerm: perUnit,
+    naukriMaxJobsPerTerm: perUnit,
+  };
+}
 
 export interface PipelineConfig {
   topN: number; // Number of top jobs to process
@@ -13,10 +91,18 @@ export interface PipelineConfig {
   sources: ExtractorSourceId[]; // Job sources to crawl
   outputDir: string; // Directory for generated PDFs
   locationIntent?: LocationIntent;
+  scoringInstructions?: string;
+  runBudget?: number;
   enableCrawling?: boolean;
   enableScoring?: boolean;
   enableImporting?: boolean;
   enableAutoTailoring?: boolean;
+  // Per-run filter over the current user's saved Watchlist sources.
+  // undefined/null = include every Watchlist source the user has saved
+  // (legacy behavior pre-#621). [] = explicitly exclude all Watchlist
+  // sources. Non-empty = include only those source IDs that still belong
+  // to the current user; unknown IDs are dropped server-side.
+  watchlistSelectedSourceIds?: string[] | null;
 }
 
 export interface PipelineRunConfigSnapshot {
@@ -55,6 +141,10 @@ export interface PipelineRunRequestedConfig {
   enableScoring: boolean;
   enableImporting: boolean;
   enableAutoTailoring: boolean;
+  // null = run did not constrain Watchlist (legacy / pre-#621 behavior);
+  // [] = explicitly disabled all Watchlist sources;
+  // non-empty = subset of the user's saved Watchlist source IDs.
+  watchlistSelectedSourceIds: string[] | null;
 }
 
 export interface PipelineRunSourceLimitSnapshot {
@@ -121,6 +211,67 @@ export interface PipelineStatusResponse {
   nextScheduledRun: string | null;
 }
 
+export type PipelineSearchPresetMode =
+  | "fast"
+  | "balanced"
+  | "detailed"
+  | "custom";
+
+export interface PipelineSearchPresetConfig {
+  searchTerms: string[];
+  sources: ExtractorSourceId[];
+  country: string;
+  cityLocations: string[];
+  locationMode?: LocationInputMode;
+  proximity?: LocationProximity | null;
+  workplaceTypes: Array<"remote" | "hybrid" | "onsite">;
+  searchScope: LocationSearchScope;
+  matchStrictness: LocationMatchStrictness;
+  topN: number;
+  minSuitabilityScore: number;
+  runBudget: number;
+  scoringInstructions?: string;
+  automaticPresetId?: PipelineSearchPresetMode;
+  // Optional per-run Watchlist source selection. Omitted = legacy behavior
+  // (include every Watchlist source the user has saved). See issue #621.
+  watchlistSelectedSourceIds?: string[];
+}
+
+export interface PipelineSearchPreset {
+  id: string;
+  name: string;
+  config: PipelineSearchPresetConfig;
+  createdAt: string;
+  updatedAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface PipelineSearchPresetsResponse {
+  searches: PipelineSearchPreset[];
+}
+
+export interface CreatePipelineSearchPresetInput {
+  name: string;
+  config: PipelineSearchPresetConfig;
+}
+
+export interface UpdatePipelineSearchPresetInput {
+  name?: string;
+  config?: PipelineSearchPresetConfig;
+}
+
+export interface PipelineSearchPlanRequest {
+  prompt: string;
+  currentConfig: PipelineSearchPresetConfig;
+}
+
+export interface PipelineSearchPlanResponse {
+  config: PipelineSearchPresetConfig;
+  summary: string;
+  warnings: string[];
+  source: "ai" | "fallback";
+}
+
 export type PipelineProgressStep =
   | "idle"
   | "crawling"
@@ -144,6 +295,32 @@ export interface PipelinePendingChallenge {
   extractorName: string;
   url: string;
   sources: ExtractorSourceId[];
+  /** Opaque extractor checkpoint returned on a challenge retry. */
+  resumeState?: unknown;
+  /** A Hiring Cafe search page can be skipped after a solve attempt. */
+  canSkipSearch?: boolean;
+  solveAttempted?: boolean;
+}
+
+export interface PipelineFanoutRoleProgress {
+  role: string;
+  complete: number;
+  running: number;
+  queued: number;
+  check: number;
+}
+
+export interface PipelineFanoutProgress {
+  termCount: number;
+  locationCount: number;
+  sourceCount: number;
+  locations: string[];
+  sources: string[];
+  total: number;
+  capacity: number;
+  results: number;
+  unique: number;
+  roles: PipelineFanoutRoleProgress[];
 }
 
 export interface PipelineProgressState {
@@ -151,6 +328,7 @@ export interface PipelineProgressState {
   message: string;
   detail?: string;
   pendingChallenges?: PipelinePendingChallenge[];
+  fanout?: PipelineFanoutProgress;
   crawlingSource: string | null;
   crawlingSourcesCompleted: number;
   crawlingSourcesTotal: number;
@@ -166,6 +344,7 @@ export interface PipelineProgressState {
   crawlingCurrentUrl?: string;
   jobsDiscovered: number;
   jobsScored: number;
+  jobsExceptional: number;
   jobsProcessed: number;
   totalToProcess: number;
   currentJob?: PipelineProgressCurrentJob;

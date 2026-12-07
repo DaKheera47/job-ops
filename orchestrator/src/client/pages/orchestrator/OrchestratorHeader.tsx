@@ -1,6 +1,6 @@
 import { PageHeader, StatusIndicator } from "@client/components/layout";
 import type { JobSource } from "@shared/types.js";
-import { Loader2, Play, Square } from "lucide-react";
+import { FileText, Loader2, Search, Square, X } from "lucide-react";
 import type React from "react";
 import { Button } from "@/components/ui/button";
 
@@ -10,8 +10,11 @@ interface OrchestratorHeaderProps {
   isPipelineRunning: boolean;
   isCancelling: boolean;
   pipelineSources: JobSource[];
+  hideRunAction?: boolean;
+  isSearchComposerOpen?: boolean;
   onOpenAutomaticRun: () => void;
   onCancelPipeline: () => void;
+  onOpenManualImport: () => void;
 }
 
 export const OrchestratorHeader: React.FC<OrchestratorHeaderProps> = ({
@@ -20,10 +23,13 @@ export const OrchestratorHeader: React.FC<OrchestratorHeaderProps> = ({
   isPipelineRunning,
   isCancelling,
   pipelineSources,
+  hideRunAction = false,
+  isSearchComposerOpen = false,
   onOpenAutomaticRun,
   onCancelPipeline,
+  onOpenManualImport,
 }) => {
-  const actions = isPipelineRunning ? (
+  const primaryAction = hideRunAction ? null : isPipelineRunning ? (
     <Button
       size="sm"
       onClick={onCancelPipeline}
@@ -36,15 +42,39 @@ export const OrchestratorHeader: React.FC<OrchestratorHeaderProps> = ({
       ) : (
         <Square className="h-4 w-4" />
       )}
-      <span className="hidden sm:inline">
+      <span>
         {isCancelling ? `Cancelling (${pipelineSources.length})` : `Cancel run`}
       </span>
     </Button>
   ) : (
-    <Button size="sm" onClick={onOpenAutomaticRun} className="gap-2">
-      <Play className="h-4 w-4" />
-      <span className="hidden sm:inline">Run pipeline</span>
+    <Button
+      size="sm"
+      onClick={onOpenAutomaticRun}
+      variant={isSearchComposerOpen ? "secondary" : "default"}
+      className="gap-2"
+      aria-pressed={isSearchComposerOpen}
+    >
+      {isSearchComposerOpen ? (
+        <X className="h-4 w-4" />
+      ) : (
+        <Search className="h-4 w-4" />
+      )}
+      <span>{isSearchComposerOpen ? "Close search" : "Find jobs"}</span>
     </Button>
+  );
+  const actions = (
+    <div className="flex items-center gap-2">
+      {primaryAction}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={onOpenManualImport}
+      >
+        <FileText className="h-4 w-4" />
+        Add a job
+      </Button>
+    </div>
   );
 
   return (
@@ -58,7 +88,7 @@ export const OrchestratorHeader: React.FC<OrchestratorHeaderProps> = ({
       onNavOpenChange={onNavOpenChange}
       statusIndicator={
         isPipelineRunning ? (
-          <StatusIndicator label="Pipeline running" variant="amber" />
+          <StatusIndicator label="Search running" variant="amber" />
         ) : undefined
       }
       actions={actions}

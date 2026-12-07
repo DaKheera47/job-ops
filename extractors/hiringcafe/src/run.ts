@@ -4,17 +4,30 @@ import {
   shouldApplyStrictCityFilter,
 } from "@shared/search-cities.js";
 import type { CreateJobInput, JobLocationEvidence } from "@shared/types/jobs";
+import type { LocationProximity } from "@shared/types/location.js";
 import {
   toNumberOrNull,
   toStringOrNull,
 } from "@shared/utils/type-conversion.js";
+import type { HiringCafeBrowserPages } from "./browser-pages.js";
 import {
   type HiringCafeCountryLocation,
   resolveHiringCafeCountryLocation,
 } from "./country-map.js";
 import { createDefaultSearchState } from "./default-search-state.js";
 
-const BASE_URL = "https://hiring.cafe/";
+// hiring.cafe now 308-redirects to hiringcafe.com; target it directly so
+// challenge cookies are solved and reused on the same domain.
+const BASE_URL = "https://hiringcafe.com/";
+const JOB_DETAIL_BASE_URL = "https://hiringcafe.com/job/";
+// The site sits behind Cloudflare with Vercel hosting underneath — either
+// layer can serve the interstitial.
+const CHALLENGE_BODY_PATTERN =
+  /cloudflare|cf-browser-verification|challenge-platform|vercel security checkpoint|vercel-protection|_vcrcs/i;
+// Cloudflare rate-limits bursts of requests (429 + managed challenge after
+// ~4 rapid hits), so space requests out and back off before giving up.
+const REQUEST_DELAY_MS = 800;
+const RATE_LIMIT_RETRY_DELAYS_MS = [5_000, 15_000];
 const DEFAULT_MAX_JOBS_PER_TERM = 200;
 const DEFAULT_SEARCH_TERM = "web developer";
 const DEFAULT_DATE_FETCHED_PAST_N_DAYS = 30;
@@ -53,6 +66,18 @@ export interface HiringCafeSsrPage {
   isLastPage: boolean;
 }
 
+export interface HiringCafeSearchResume {
+  locationIndex: number;
+  termIndex: number;
+  location: string | null;
+  searchTerm: string;
+  pageNo: number;
+  termCollected: number;
+  searchState: string;
+  seenKeys: string[];
+  pendingDetailChallengeUrl?: string;
+}
+
 export type HiringCafeProgressEvent =
   | {
       type: "term_start";
@@ -84,7 +109,13 @@ export interface RunHiringCafeOptions {
   locations?: string[];
   workplaceTypes?: Array<"remote" | "hybrid" | "onsite">;
   locationRadiusMiles?: number;
+  proximity?: LocationProximity;
   maxJobsPerTerm?: number;
+  retryChallengeUrl?: string;
+  searchResume?: HiringCafeSearchResume;
+  skippedChallengeSearchStates?: string[];
+  cookieStorageDir?: string;
+  pageReader?: Pick<HiringCafeBrowserPages, "read">;
   fetchImpl?: typeof fetch;
   shouldCancel?: () => boolean;
   onProgress?: (event: HiringCafeProgressEvent) => void;
@@ -94,15 +125,61 @@ export interface HiringCafeResult {
   success: boolean;
   jobs: CreateJobInput[];
   error?: string;
+  sourceErrors?: string[];
   /** URL that needs a human to solve a Cloudflare challenge in a headed browser */
   challengeRequired?: string;
+  searchResume?: HiringCafeSearchResume;
 }
 
 class HiringCafeChallengeError extends Error {
-  constructor() {
-    super("Hiring Cafe returned a challenge page instead of search data.");
+  readonly challengeUrl: string;
+  readonly status?: number;
+
+  constructor(challengeUrl = BASE_URL, status?: number) {
+    super("Hiring Cafe returned a challenge page.");
     this.name = "HiringCafeChallengeError";
+    this.challengeUrl = challengeUrl;
+    this.status = status;
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Spaces requests out and retries 429 rate-limit responses with backoff, so a
+ * burst of detail-page fetches doesn't trip Cloudflare's rate rule (which
+ * serves a challenge page no human solve can meaningfully fix).
+ */
+function withThrottleAndRetry(fetchImpl: typeof fetch): typeof fetch {
+  let lastRequestAt = 0;
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    for (let attempt = 0; ; attempt += 1) {
+      const wait = lastRequestAt + REQUEST_DELAY_MS - Date.now();
+      if (wait > 0) await sleep(wait);
+      try {
+        const response = await fetchImpl(input, init);
+        lastRequestAt = Date.now();
+        if (
+          response.status !== 429 ||
+          attempt >= RATE_LIMIT_RETRY_DELAYS_MS.length
+        ) {
+          return response;
+        }
+      } catch (error) {
+        lastRequestAt = Date.now();
+        if (
+          !(error instanceof HiringCafeChallengeError) ||
+          error.status !== 429 ||
+          attempt >= RATE_LIMIT_RETRY_DELAYS_MS.length
+        ) {
+          throw error;
+        }
+      }
+      await sleep(RATE_LIMIT_RETRY_DELAYS_MS[attempt]);
+    }
+  }) as typeof fetch;
 }
 
 function toPositiveIntOrFallback(
@@ -213,18 +290,36 @@ function buildLocationEvidence(args: {
   };
 }
 
+function getHiringCafeSourceJobId(raw: HiringCafeRawJob): string | undefined {
+  return (
+    toStringOrNull(raw.id) ??
+    toStringOrNull(raw.objectID) ??
+    toStringOrNull(raw.original_source_id) ??
+    toStringOrNull(raw.requisition_id) ??
+    undefined
+  );
+}
+
+function getHiringCafeRequisitionId(raw: HiringCafeRawJob): string | null {
+  return toStringOrNull(raw.requisition_id);
+}
+
+function hasJobDescription(raw: HiringCafeRawJob): boolean {
+  const jobInformation = asRecord(raw.job_information);
+  return Boolean(toStringOrNull(jobInformation?.description));
+}
+
+function getHiringCafeDedupeKey(raw: HiringCafeRawJob): string | null {
+  return getHiringCafeSourceJobId(raw) ?? toStringOrNull(raw.apply_url);
+}
+
 function mapHiringCafeJob(raw: HiringCafeRawJob): CreateJobInput | null {
   const jobInformation = asRecord(raw.job_information);
   const processed = asRecord(raw.v5_processed_job_data);
   const companyInfo = asRecord(jobInformation?.company_info);
   const enrichedCompanyData = asRecord(raw.enriched_company_data);
 
-  const sourceJobId =
-    toStringOrNull(raw.id) ??
-    toStringOrNull(raw.objectID) ??
-    toStringOrNull(raw.original_source_id) ??
-    toStringOrNull(raw.requisition_id) ??
-    undefined;
+  const sourceJobId = getHiringCafeSourceJobId(raw);
 
   const jobUrl = toStringOrNull(raw.apply_url);
   if (!jobUrl) return null;
@@ -291,25 +386,32 @@ function parseRawJobs(value: unknown): HiringCafeRawJob[] {
   );
 }
 
-export function parseHiringCafeSsrPage(html: string): HiringCafeSsrPage {
+function parseNextData(html: string, challengeUrl = BASE_URL): unknown {
   const match = html.match(
     /<script[^>]*id=["']__NEXT_DATA__["'][^>]*>\s*([\s\S]*?)\s*<\/script>/i,
   );
   if (!match) {
-    if (/cloudflare|cf-browser-verification|challenge-platform/i.test(html)) {
-      throw new HiringCafeChallengeError();
+    if (CHALLENGE_BODY_PATTERN.test(html)) {
+      throw new HiringCafeChallengeError(challengeUrl);
     }
     throw new Error(
       "Hiring Cafe response did not include Next.js search data.",
     );
   }
 
-  let data: unknown;
   try {
-    data = JSON.parse(match[1] ?? "");
+    return JSON.parse(match[1] ?? "");
   } catch {
     throw new Error("Hiring Cafe Next.js search data was not valid JSON.");
   }
+}
+
+function isExpiredHiringCafeJobPage(html: string): boolean {
+  return /<title[^>]*>\s*HiringCafe\s*-\s*Expired Job\s*<\/title>/i.test(html);
+}
+
+export function parseHiringCafeSsrPage(html: string): HiringCafeSsrPage {
+  const data = parseNextData(html);
 
   const props = asRecord(asRecord(data)?.props);
   const pageProps = asRecord(props?.pageProps);
@@ -329,6 +431,33 @@ export function parseHiringCafeSsrPage(html: string): HiringCafeSsrPage {
     pageSize: toNumberOrNull(pageProps.ssrPageSize),
     isLastPage: Boolean(pageProps.ssrIsLastPage),
   };
+}
+
+export function parseHiringCafeJobDetailPage(
+  html: string,
+  challengeUrl = BASE_URL,
+  status?: number,
+): HiringCafeRawJob | null {
+  if (isExpiredHiringCafeJobPage(html)) return null;
+
+  let data: unknown;
+  try {
+    data = parseNextData(html, challengeUrl);
+  } catch (error) {
+    if (error instanceof HiringCafeChallengeError) {
+      throw new HiringCafeChallengeError(challengeUrl, status);
+    }
+    throw error;
+  }
+
+  const props = asRecord(asRecord(data)?.props);
+  const pageProps = asRecord(props?.pageProps);
+  if (!pageProps) {
+    throw new Error("Hiring Cafe job detail data was missing page props.");
+  }
+
+  const job = asRecord(pageProps.job);
+  return job ? (job as HiringCafeRawJob) : null;
 }
 
 export function buildHiringCafeSearchUrl(args: {
@@ -356,15 +485,14 @@ async function fetchHiringCafeSearchPage(args: {
     headers: {
       accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       "accept-language": "en-US,en;q=0.9",
-      "user-agent": "Mozilla/5.0 (compatible; JobOps/1.0)",
     },
     signal: AbortSignal.timeout(20_000),
   });
 
   const body = await response.text();
   if (!response.ok) {
-    if (/cloudflare|cf-browser-verification|challenge-platform/i.test(body)) {
-      throw new HiringCafeChallengeError();
+    if (CHALLENGE_BODY_PATTERN.test(body)) {
+      throw new HiringCafeChallengeError(url, response.status);
     }
     const statusText = response.statusText ? ` ${response.statusText}` : "";
     throw new Error(
@@ -372,7 +500,63 @@ async function fetchHiringCafeSearchPage(args: {
     );
   }
 
-  return parseHiringCafeSsrPage(body);
+  try {
+    return parseHiringCafeSsrPage(body);
+  } catch (error) {
+    if (error instanceof HiringCafeChallengeError) {
+      throw new HiringCafeChallengeError(url, error.status);
+    }
+    throw error;
+  }
+}
+
+async function fetchHiringCafeJobDetail(args: {
+  requisitionId: string;
+  fetchImpl: typeof fetch;
+}): Promise<HiringCafeRawJob | null> {
+  const url = new URL(
+    encodeURIComponent(args.requisitionId),
+    JOB_DETAIL_BASE_URL,
+  );
+  const response = await args.fetchImpl(url.toString(), {
+    headers: {
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "accept-language": "en-US,en;q=0.9",
+    },
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  const body = await response.text();
+  if (!response.ok) {
+    if (CHALLENGE_BODY_PATTERN.test(body)) {
+      throw new HiringCafeChallengeError(url.toString(), response.status);
+    }
+    return null;
+  }
+
+  try {
+    return parseHiringCafeJobDetailPage(body, url.toString(), response.status);
+  } catch (error) {
+    if (error instanceof HiringCafeChallengeError) throw error;
+    return null;
+  }
+}
+
+async function enrichHiringCafeJobWithDetail(args: {
+  rawJob: HiringCafeRawJob;
+  fetchImpl: typeof fetch;
+}): Promise<HiringCafeRawJob> {
+  if (hasJobDescription(args.rawJob)) return args.rawJob;
+
+  const requisitionId = getHiringCafeRequisitionId(args.rawJob);
+  if (!requisitionId) return args.rawJob;
+
+  const detailJob = await fetchHiringCafeJobDetail({
+    requisitionId,
+    fetchImpl: args.fetchImpl,
+  });
+
+  return detailJob ?? args.rawJob;
 }
 
 function buildCityLocationId(input: string): string {
@@ -516,8 +700,28 @@ async function resolveSearchStateLocation(args: {
   countryKey: string;
   radiusMiles: number;
   fetchImpl: typeof fetch;
+  proximity?: LocationProximity;
 }): Promise<CityLocationContext | null> {
-  if (!args.location || !args.countryLocation) return null;
+  if (!args.countryLocation) return null;
+  if (args.proximity) {
+    const city = args.location ?? "Selected map area";
+    const countryComponent = args.countryLocation.address_components[0];
+    const countryLong = countryComponent?.long_name ?? "";
+    return {
+      id: buildCityLocationId(city),
+      city,
+      regionLong: countryLong,
+      regionShort: countryComponent?.short_name ?? "",
+      countryLong,
+      countryShort: countryComponent?.short_name ?? "",
+      lat: args.proximity.latitude,
+      lon: args.proximity.longitude,
+      formattedAddress: city,
+      population: null,
+      radiusMiles: args.proximity.radiusMiles,
+    };
+  }
+  if (!args.location) return null;
   if (!shouldApplyStrictCityFilter(args.location, args.countryKey)) return null;
 
   const countryComponent = args.countryLocation.address_components[0];
@@ -574,18 +778,117 @@ export async function runHiringCafe(
     list: options.locations,
     env: process.env.HIRING_CAFE_LOCATION_QUERY,
   });
-  const runLocations = locations.length > 0 ? locations : [null];
+  const runLocations = options.proximity
+    ? [locations[0] ?? null]
+    : locations.length > 0
+      ? locations
+      : [null];
   const termTotal = searchTerms.length * runLocations.length;
   const workplaceTypes = parseWorkplaceTypes(options.workplaceTypes);
-  const fetchImpl = options.fetchImpl ?? fetch;
   const jobs: CreateJobInput[] = [];
-  const seen = new Set<string>();
+  const seen = new Set(options.searchResume?.seenKeys ?? []);
+  const sourceErrors: string[] = [];
+  const skippedSearchStates = new Set(
+    options.skippedChallengeSearchStates ?? [],
+  );
+  let skipDetailEnrichment = Boolean(
+    options.searchResume?.pendingDetailChallengeUrl,
+  );
+  let detailChallengeUrl = options.searchResume?.pendingDetailChallengeUrl;
+  let activeSearchResume: HiringCafeSearchResume | undefined;
+
+  const successfulResult = (): HiringCafeResult => ({
+    success: true,
+    jobs,
+    ...(sourceErrors.length > 0 ? { sourceErrors } : {}),
+    ...(detailChallengeUrl ? { challengeRequired: detailChallengeUrl } : {}),
+  });
 
   try {
+    const resume = options.searchResume;
+    if (
+      resume &&
+      (!Number.isInteger(resume.locationIndex) ||
+        resume.locationIndex < 0 ||
+        resume.locationIndex >= runLocations.length ||
+        !Number.isInteger(resume.termIndex) ||
+        resume.termIndex < 0 ||
+        resume.termIndex >= searchTerms.length ||
+        !Number.isInteger(resume.pageNo) ||
+        resume.pageNo < 0 ||
+        resume.pageNo >= PAGE_LIMIT ||
+        !Number.isInteger(resume.termCollected) ||
+        resume.termCollected < 0 ||
+        resume.termCollected >= maxJobsPerTerm ||
+        runLocations[resume.locationIndex] !== resume.location ||
+        searchTerms[resume.termIndex] !== resume.searchTerm)
+    ) {
+      throw new Error(
+        "Hiring Cafe search checkpoint no longer matches this run",
+      );
+    }
+    const rawFetch = options.pageReader
+      ? ((async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (new URL(url).origin !== new URL(BASE_URL).origin) {
+            return (options.fetchImpl ?? fetch)(input, init);
+          }
+          const page = await options.pageReader?.read(url);
+          if (!page)
+            throw new Error("Hiring Cafe browser page was unavailable");
+          if (page.challenged) {
+            throw new HiringCafeChallengeError(url, page.status);
+          }
+          return new Response(page.html, { status: page.status || 502 });
+        }) as typeof fetch)
+      : options.fetchImpl;
+    if (!rawFetch) {
+      throw new Error("Hiring Cafe requires a Firefox page reader");
+    }
+    const fetchImpl =
+      options.fetchImpl && !options.pageReader
+        ? rawFetch
+        : withThrottleAndRetry(rawFetch);
     const countryLocation = resolveHiringCafeCountryLocation(country);
+    let retryRequisitionId: string | undefined;
+    let retriedDetailJob: HiringCafeRawJob | null = null;
+
+    if (options.retryChallengeUrl) {
+      const retryUrl = new URL(options.retryChallengeUrl);
+      if (
+        retryUrl.origin === new URL(BASE_URL).origin &&
+        /^\/job\/[^/]+$/.test(retryUrl.pathname)
+      ) {
+        retryRequisitionId = decodeURIComponent(
+          retryUrl.pathname.slice("/job/".length),
+        );
+        retriedDetailJob = await fetchHiringCafeJobDetail({
+          requisitionId: retryRequisitionId,
+          fetchImpl,
+        });
+      }
+    }
+    let retriedDetailApplied = false;
+
+    // A detail challenge is reported only after the search terms have finished.
+    // The pipeline already holds their jobs; this retry only needs the detail.
+    if (retryRequisitionId && !options.searchResume) {
+      const mapped = retriedDetailJob
+        ? mapHiringCafeJob(retriedDetailJob)
+        : null;
+      if (mapped) jobs.push(mapped);
+      return successfulResult();
+    }
 
     for (let runIndex = 0; runIndex < runLocations.length; runIndex += 1) {
-      if (options.shouldCancel?.()) return { success: true, jobs };
+      if (options.shouldCancel?.()) return successfulResult();
+
+      if (
+        options.searchResume &&
+        runIndex < options.searchResume.locationIndex
+      ) {
+        continue;
+      }
 
       const runLocation = runLocations[runIndex];
       const cityLocationContext = await resolveSearchStateLocation({
@@ -594,10 +897,19 @@ export async function runHiringCafe(
         countryKey,
         radiusMiles: locationRadiusMiles,
         fetchImpl,
+        proximity: options.proximity,
       });
 
       for (let i = 0; i < searchTerms.length; i += 1) {
-        if (options.shouldCancel?.()) return { success: true, jobs };
+        if (options.shouldCancel?.()) return successfulResult();
+
+        if (
+          options.searchResume &&
+          runIndex === options.searchResume.locationIndex &&
+          i < options.searchResume.termIndex
+        ) {
+          continue;
+        }
 
         const searchTerm = searchTerms[i];
         const termIndex = runIndex * searchTerms.length + i + 1;
@@ -608,34 +920,101 @@ export async function runHiringCafe(
           searchTerm,
         });
 
-        const searchState = await buildSearchState({
-          searchTerm,
-          countryLocation,
-          cityLocationContext,
-          workplaceTypes,
-        });
-        let pageNo = 0;
-        let termCollected = 0;
+        const resumingHere =
+          options.searchResume?.locationIndex === runIndex &&
+          options.searchResume.termIndex === i;
+        if (
+          resumingHere &&
+          (options.searchResume?.searchTerm !== searchTerm ||
+            options.searchResume.location !== runLocation)
+        ) {
+          throw new Error(
+            "Hiring Cafe search settings changed during a challenge",
+          );
+        }
+        const searchState = resumingHere
+          ? JSON.parse(options.searchResume?.searchState ?? "null")
+          : await buildSearchState({
+              searchTerm,
+              countryLocation,
+              cityLocationContext,
+              workplaceTypes,
+            });
+        if (skippedSearchStates.has(JSON.stringify(searchState))) {
+          options.onProgress?.({
+            type: "term_complete",
+            termIndex,
+            termTotal,
+            searchTerm,
+            jobsFoundTerm: 0,
+          });
+          continue;
+        }
+        let pageNo = resumingHere ? (options.searchResume?.pageNo ?? 0) : 0;
+        let termCollected = resumingHere
+          ? (options.searchResume?.termCollected ?? 0)
+          : 0;
 
         while (termCollected < maxJobsPerTerm && pageNo < PAGE_LIMIT) {
-          if (options.shouldCancel?.()) return { success: true, jobs };
+          if (options.shouldCancel?.()) return successfulResult();
 
+          activeSearchResume = {
+            locationIndex: runIndex,
+            termIndex: i,
+            location: runLocation,
+            searchTerm,
+            pageNo,
+            termCollected,
+            searchState: JSON.stringify(searchState),
+            seenKeys: Array.from(seen),
+            ...(detailChallengeUrl
+              ? { pendingDetailChallengeUrl: detailChallengeUrl }
+              : {}),
+          };
           const page = await fetchHiringCafeSearchPage({
             searchState,
             pageNo,
             fetchImpl,
           });
+          activeSearchResume = undefined;
           let mappedOnPage = 0;
 
           for (const rawJob of page.jobs) {
             if (termCollected >= maxJobsPerTerm) break;
 
-            const mapped = mapHiringCafeJob(rawJob);
+            const dedupeKey = getHiringCafeDedupeKey(rawJob);
+            if (dedupeKey && seen.has(dedupeKey)) continue;
+
+            let enrichedRawJob = rawJob;
+            if (
+              retriedDetailJob &&
+              getHiringCafeRequisitionId(rawJob) === retryRequisitionId
+            ) {
+              enrichedRawJob = retriedDetailJob;
+              retriedDetailApplied = true;
+            } else if (!skipDetailEnrichment) {
+              try {
+                enrichedRawJob = await enrichHiringCafeJobWithDetail({
+                  rawJob,
+                  fetchImpl,
+                });
+              } catch (error) {
+                if (!(error instanceof HiringCafeChallengeError)) throw error;
+                skipDetailEnrichment = true;
+                detailChallengeUrl = error.challengeUrl;
+                const status = error.status ? ` (HTTP ${error.status})` : "";
+                sourceErrors.push(
+                  `Hiring Cafe job detail request was challenged${status}; waiting for a solve before retrying detail pages.`,
+                );
+              }
+            }
+            const mapped = mapHiringCafeJob(enrichedRawJob);
             if (!mapped) continue;
 
-            const dedupeKey = mapped.sourceJobId || mapped.jobUrl;
-            if (seen.has(dedupeKey)) continue;
-            seen.add(dedupeKey);
+            const finalDedupeKey =
+              dedupeKey ?? mapped.sourceJobId ?? mapped.jobUrl;
+            if (seen.has(finalDedupeKey)) continue;
+            seen.add(finalDedupeKey);
             jobs.push(mapped);
             termCollected += 1;
             mappedOnPage += 1;
@@ -665,15 +1044,44 @@ export async function runHiringCafe(
       }
     }
 
-    return { success: true, jobs };
+    // The listing can move out of the current search results between the
+    // paused run and its retry. Keep the successfully retried detail in that
+    // case so the original partial job can still be enriched before import.
+    if (retriedDetailJob && !retriedDetailApplied) {
+      const mapped = mapHiringCafeJob(retriedDetailJob);
+      if (
+        mapped &&
+        !jobs.some(
+          (job) =>
+            job.source === mapped.source &&
+            (job.sourceJobId === mapped.sourceJobId ||
+              job.jobUrl === mapped.jobUrl),
+        )
+      ) {
+        jobs.push(mapped);
+      }
+    }
+
+    return successfulResult();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
+    if (error instanceof HiringCafeChallengeError) {
+      const status = error.status ? ` (HTTP ${error.status})` : "";
+      return {
+        success: true,
+        jobs,
+        sourceErrors: [
+          ...sourceErrors,
+          `Hiring Cafe search request was challenged${status}; waiting for a solve before continuing.`,
+        ],
+        challengeRequired: error.challengeUrl,
+        ...(activeSearchResume ? { searchResume: activeSearchResume } : {}),
+      };
+    }
     return {
       success: false,
       jobs: [],
       error: message,
-      challengeRequired:
-        error instanceof HiringCafeChallengeError ? BASE_URL : undefined,
     };
   }
 }

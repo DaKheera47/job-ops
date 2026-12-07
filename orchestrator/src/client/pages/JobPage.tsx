@@ -1,15 +1,14 @@
+import { resolveResumeProjectSelection } from "@shared/resume-projects";
 import {
   type ApplicationStage,
   type ApplicationTask,
   type Job,
   type JobNote,
-  type JobOutcome,
   type ResumeProjectCatalogItem,
   STAGE_LABELS,
   type StageEvent,
 } from "@shared/types.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import confetti from "canvas-confetti";
 import {
   ArrowLeft,
   ClipboardList,
@@ -19,6 +18,7 @@ import {
   MessageSquareText,
   PlusCircle,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import React from "react";
 import {
@@ -40,10 +40,15 @@ import {
   useSkipJobMutation,
   useUpdateJobMutation,
 } from "@/client/hooks/queries/useJobMutations";
+import { useProfile } from "@/client/hooks/useProfile";
 import { useQueryErrorToast } from "@/client/hooks/useQueryErrorToast";
+import { useSettings } from "@/client/hooks/useSettings";
+import { celebrateOffer } from "@/client/lib/celebrate";
 import { showErrorToast } from "@/client/lib/error-toast";
 import { uploadJobPdfFromFile } from "@/client/lib/job-pdf-upload";
 import { getRenderableJobDescription } from "@/client/lib/jobDescription";
+import { logJobStageEvent } from "@/client/lib/logJobStageEvent";
+import { resolveFilenameLanguage } from "@/client/lib/pdf-filename";
 import {
   getPdfActionLabels,
   isPdfRegenerating,
@@ -72,6 +77,7 @@ import {
   type LogEventFormValues,
   LogEventModal,
 } from "../components/LogEventModal";
+import { getDeleteEventDescription } from "./job/deleteEventDescription";
 import { JobTimeline } from "./job/Timeline";
 import { JobDocumentsPanel } from "./job-page/JobDocumentsPanel";
 import { JobEmailsPanel } from "./job-page/JobEmailsPanel";
@@ -138,6 +144,7 @@ export const JobPage: React.FC = () => {
   const queryClient = useQueryClient();
   const [isLogModalOpen, setIsLogModalOpen] = React.useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = React.useState(false);
+  const [isDeleteJobModalOpen, setIsDeleteJobModalOpen] = React.useState(false);
   const [isEditDetailsOpen, setIsEditDetailsOpen] = React.useState(false);
   const [isUploadingPdf, setIsUploadingPdf] = React.useState(false);
   const [activeAction, setActiveAction] = React.useState<string | null>(null);
@@ -148,6 +155,9 @@ export const JobPage: React.FC = () => {
   const [catalog, setCatalog] = React.useState<ResumeProjectCatalogItem[]>([]);
   const pendingEventRef = React.useRef<StageEvent | null>(null);
   const uploadPdfInputRef = React.useRef<HTMLInputElement | null>(null);
+  const { settings } = useSettings();
+  const { profile } = useProfile();
+  const filenameLanguage = resolveFilenameLanguage({ settings, profile });
   const openEditDetails = React.useCallback(() => {
     window.setTimeout(() => setIsEditDetailsOpen(true), 0);
   }, []);
@@ -155,22 +165,22 @@ export const JobPage: React.FC = () => {
   const jobQuery = useQuery<Job | null>({
     queryKey: ["jobs", "detail", id ?? null] as const,
     queryFn: () => (id ? api.getJob(id) : Promise.resolve(null)),
-    enabled: Boolean(id),
+    enabled: Boolean(id) && activeAction !== "delete-job",
   });
   const eventsQuery = useQuery<StageEvent[]>({
     queryKey: ["jobs", "stage-events", id ?? null] as const,
     queryFn: () => (id ? api.getJobStageEvents(id) : Promise.resolve([])),
-    enabled: Boolean(id),
+    enabled: Boolean(id) && activeAction !== "delete-job",
   });
   const notesQuery = useQuery<JobNote[]>({
     queryKey: queryKeys.jobs.notes(id ?? ""),
     queryFn: () => (id ? api.getJobNotes(id) : Promise.resolve([])),
-    enabled: Boolean(id),
+    enabled: Boolean(id) && activeAction !== "delete-job",
   });
   const tasksQuery = useQuery<ApplicationTask[]>({
     queryKey: ["jobs", "tasks", id ?? null] as const,
     queryFn: () => (id ? api.getJobTasks(id) : Promise.resolve([])),
-    enabled: Boolean(id),
+    enabled: Boolean(id) && activeAction !== "delete-job",
   });
 
   useQueryErrorToast(
@@ -207,19 +217,30 @@ export const JobPage: React.FC = () => {
     activeMemoryView === "note" ? null : notesQuery.error,
     "Failed to load notes. Please try again.",
   );
-  const selectedProjectIds = React.useMemo(
+  const storedSelectedProjectIds = React.useMemo(
     () => parseSelectedProjectIds(job?.selectedProjectIds),
     [job?.selectedProjectIds],
   );
-  const selectedProjectIdsKey = selectedProjectIds.join(",");
+  const effectiveSelectedProjectIds = React.useMemo(() => {
+    const resumeProjects = settings?.resumeProjects.value;
+    if (!resumeProjects || catalog.length === 0) {
+      return storedSelectedProjectIds;
+    }
+
+    return resolveResumeProjectSelection({
+      catalog,
+      resumeProjects,
+      selectedProjectIds: storedSelectedProjectIds,
+    }).effectiveSelectedIds;
+  }, [catalog, settings?.resumeProjects.value, storedSelectedProjectIds]);
   const selectedProjects = React.useMemo(
     () =>
-      selectedProjectIds.map(
+      effectiveSelectedProjectIds.map(
         (projectId) =>
           catalog.find((project) => project.id === projectId)?.name ??
           projectId,
       ),
-    [catalog, selectedProjectIds],
+    [catalog, effectiveSelectedProjectIds],
   );
   const sourceLabel = job
     ? (sourceLabels[job.source] ?? formatJobSourceLabel(job.source))
@@ -247,13 +268,6 @@ export const JobPage: React.FC = () => {
   React.useEffect(() => {
     let isCancelled = false;
 
-    if (selectedProjectIdsKey.length === 0) {
-      setCatalog([]);
-      return () => {
-        isCancelled = true;
-      };
-    }
-
     void api
       .getResumeProjectsCatalog()
       .then((nextCatalog) => {
@@ -270,7 +284,7 @@ export const JobPage: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [selectedProjectIdsKey]);
+  }, []);
 
   const loadData = React.useCallback(async () => {
     if (!id) return;
@@ -292,65 +306,22 @@ export const JobPage: React.FC = () => {
     eventId?: string,
   ) => {
     if (!job) return;
-    if (job.status !== "in_progress") {
-      toast.error("Move this job to In Progress to track stages.");
+    if (job.status !== "applied" && job.status !== "in_progress") {
+      toast.error("Mark this job as applied to track stages.");
       return;
     }
 
-    let toStage: ApplicationStage | "no_change" = values.stage as
-      | ApplicationStage
-      | "no_change";
-    let outcome: JobOutcome | null = null;
-
-    if (values.stage === "rejected") {
-      toStage = "closed";
-      outcome = "rejected";
-    } else if (values.stage === "withdrawn") {
-      toStage = "closed";
-      outcome = "withdrawn";
-    }
-
     const currentStage = events.at(-1)?.toStage ?? "applied";
-    const effectiveStage =
-      toStage === "no_change" ? (currentStage ?? "applied") : toStage;
 
     try {
-      if (eventId) {
-        await api.updateJobStageEvent(job.id, eventId, {
-          toStage: toStage === "no_change" ? undefined : toStage,
-          occurredAt: toTimestamp(values.date) ?? undefined,
-          metadata: {
-            note: values.notes?.trim() || undefined,
-            eventLabel: values.title.trim() || undefined,
-            reasonCode:
-              values.reasonCode ||
-              (values.stage === "no_change"
-                ? undefined
-                : "job_page_manual_stage"),
-            actor: "user",
-            eventType: values.stage === "no_change" ? "note" : "status_update",
-            externalUrl: values.salary ? `Salary: ${values.salary}` : undefined,
-          },
-          outcome,
-        });
-      } else {
-        const newEvent = await api.transitionJobStage(job.id, {
-          toStage: effectiveStage,
-          occurredAt: toTimestamp(values.date),
-          metadata: {
-            note: values.notes?.trim() || undefined,
-            eventLabel: values.title.trim() || undefined,
-            reasonCode:
-              values.reasonCode ||
-              (values.stage === "no_change"
-                ? undefined
-                : "job_page_manual_stage"),
-            actor: "user",
-            eventType: values.stage === "no_change" ? "note" : "status_update",
-            externalUrl: values.salary ? `Salary: ${values.salary}` : undefined,
-          },
-          outcome,
-        });
+      const { effectiveStage, newEvent } = await logJobStageEvent({
+        jobId: job.id,
+        currentStage,
+        values,
+        eventId,
+      });
+
+      if (newEvent) {
         pendingEventRef.current = newEvent;
       }
 
@@ -360,12 +331,7 @@ export const JobPage: React.FC = () => {
       toast.success(eventId ? "Event updated" : "Event logged");
 
       if (effectiveStage === "offer") {
-        confetti({
-          particleCount: 150,
-          spread: 70,
-          origin: { y: 0.6 },
-          colors: ["#10b981", "#34d399", "#6ee7b7", "#ffffff"],
-        });
+        celebrateOffer();
       }
     } catch (error) {
       showErrorToast(error, "Failed to log event");
@@ -420,23 +386,40 @@ export const JobPage: React.FC = () => {
     });
   };
 
-  const handleMoveToInProgress = async () => {
-    await runAction("move-in-progress", async () => {
-      if (!job) return;
-      await updateJobMutation.mutateAsync({
-        id: job.id,
-        update: { status: "in_progress" },
-      });
-      toast.success("Moved to in progress");
-    });
-  };
-
   const handleSkip = async () => {
     await runAction("skip", async () => {
       if (!job) return;
       await skipJobMutation.mutateAsync(job.id);
       toast.message("Job skipped");
     });
+  };
+
+  const handleDeleteJob = async () => {
+    if (!job || activeAction !== null) return;
+    try {
+      setActiveAction("delete-job");
+      await api.deleteJob(job.id);
+      await queryClient.cancelQueries({ queryKey: queryKeys.jobs.all });
+      await Promise.all(
+        [
+          queryKeys.jobs.all,
+          queryKeys.tracer.all,
+          queryKeys.postApplication.all,
+        ].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey, refetchType: "none" }),
+        ),
+      );
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) =>
+          (queryKey[0] === "jobs" || queryKey[0] === "tracer") &&
+          queryKey[2] === job.id,
+      });
+      navigate(jobPageBackTo ?? getFallbackBackTarget(job), { replace: true });
+      toast.success("Job deleted");
+    } catch (error) {
+      showErrorToast(error, "Failed to delete job");
+      setActiveAction(null);
+    }
   };
 
   const handleRescore = async () => {
@@ -509,9 +492,11 @@ export const JobPage: React.FC = () => {
 
   const handleDownloadPdf = async () => {
     if (!job || !job.pdfPath || pdfActionsDisabled) return;
-    const filename = `${safeFilenamePart(job.employer)}-${safeFilenamePart(
-      job.title,
-    )}-resume.pdf`;
+    const filename = `${safeFilenamePart(job.employer, {
+      language: filenameLanguage,
+    })}-${safeFilenamePart(job.title, {
+      language: filenameLanguage,
+    })}-resume.pdf`;
     await downloadJobPdf(job.id, filename).catch((error) => {
       showErrorToast(error, "Could not download PDF");
     });
@@ -534,8 +519,9 @@ export const JobPage: React.FC = () => {
         : null))
     : null;
   const isClosedStage = currentStage === "closed";
-  const canTrackStages = job?.status === "in_progress";
-  const canLogEvents = canTrackStages && !isClosedStage;
+  const isInProgress = job?.status === "in_progress";
+  const isApplied = job?.status === "applied";
+  const canLogEvents = (isInProgress || isApplied) && !isClosedStage;
   const jobLink = job ? job.applicationLink || job.jobUrl : null;
   const isBusy = activeAction !== null;
   const isRegeneratingPdf = isPdfRegenerating(job);
@@ -547,8 +533,6 @@ export const JobPage: React.FC = () => {
   const pdfActionsDisabled = !job?.pdfPath || isRegeneratingPdf;
   const isDiscovered = job?.status === "discovered";
   const isReady = job?.status === "ready";
-  const isApplied = job?.status === "applied";
-  const isInProgress = job?.status === "in_progress";
   const baseJobPath = id ? `/job/${id}` : "";
   const latestNote = notes[0] ?? null;
   const latestEvent = events.at(-1) ?? null;
@@ -584,14 +568,30 @@ export const JobPage: React.FC = () => {
           Back
         </Button>
         {job && (
-          <Badge
-            variant="outline"
-            className="border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-          >
-            {currentStage
-              ? STAGE_LABELS[currentStage as ApplicationStage] || currentStage
-              : job.status}
-          </Badge>
+          <div className="flex items-center gap-2">
+            <Badge
+              variant="outline"
+              className="border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+            >
+              {currentStage
+                ? STAGE_LABELS[currentStage as ApplicationStage] || currentStage
+                : job.status}
+            </Badge>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => setIsDeleteJobModalOpen(true)}
+              disabled={
+                isBusy ||
+                isUploadingPdf ||
+                isRegeneratingPdf ||
+                job.status === "processing"
+              }
+            >
+              <Trash2 data-icon="inline-start" />
+              {activeAction === "delete-job" ? "Deleting..." : "Delete job"}
+            </Button>
+          </div>
         )}
       </div>
 
@@ -876,18 +876,20 @@ export const JobPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="p-4">
-                  {!canTrackStages && (
+                  {!isInProgress && !isApplied && (
                     <div className="mb-4 rounded-md border border-dashed border-border/60 p-3 text-sm text-muted-foreground">
-                      Move this job to In Progress to track application stages.
+                      Mark this job as applied to start tracking application
+                      stages.
                     </div>
                   )}
-                  {canTrackStages && isClosedStage && (
+                  {(isInProgress || isApplied) && isClosedStage && (
                     <div className="mb-4 rounded-md border border-dashed border-border/60 p-3 text-sm text-muted-foreground">
                       This application is closed. Stage logging is disabled.
                     </div>
                   )}
                   <JobTimeline
                     events={events}
+                    discoveredAt={job.discoveredAt}
                     onEdit={canLogEvents ? handleEditEvent : undefined}
                     onDelete={canLogEvents ? confirmDeleteEvent : undefined}
                   />
@@ -934,7 +936,6 @@ export const JobPage: React.FC = () => {
               pdfDownloadLabel={pdfLabels.download}
               onStartTailoring={() => navigate(`/jobs/discovered/${job.id}`)}
               onMarkApplied={() => void handleMarkApplied()}
-              onMoveToInProgress={() => void handleMoveToInProgress()}
               onOpenLogEvent={() => setIsLogModalOpen(true)}
               onEditTailoring={() => navigate(`/jobs/ready/${job.id}`)}
               onViewPdf={() => {
@@ -972,12 +973,21 @@ export const JobPage: React.FC = () => {
       />
 
       <ConfirmDelete
+        isOpen={isDeleteJobModalOpen}
+        onClose={() => setIsDeleteJobModalOpen(false)}
+        onConfirm={() => void handleDeleteJob()}
+        title="Delete job permanently?"
+        description={`Permanently delete “${job?.title}” at ${job?.employer}, including its notes, documents, timeline, and chat history? This cannot be undone. The job may be discovered again in future searches.`}
+      />
+
+      <ConfirmDelete
         isOpen={isDeleteModalOpen}
         onClose={() => {
           setIsDeleteModalOpen(false);
           setEventToDelete(null);
         }}
         onConfirm={handleDeleteEvent}
+        description={getDeleteEventDescription(events, eventToDelete)}
       />
 
       <JobDetailsEditDrawer
@@ -1001,13 +1011,6 @@ export const JobPage: React.FC = () => {
       />
     </main>
   );
-};
-
-const toTimestamp = (value: string) => {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return Math.floor(date.getTime() / 1000);
 };
 
 const mergeEvents = (events: StageEvent[], pending: StageEvent | null) => {

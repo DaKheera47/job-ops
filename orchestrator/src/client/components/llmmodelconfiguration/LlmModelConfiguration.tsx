@@ -1,4 +1,5 @@
 import * as api from "@client/api";
+import { ClaudeCliSetupHint } from "@client/components/ClaudeCliSetupHint";
 import { CodexAuthPanel } from "@client/components/CodexAuthPanel";
 import { GeminiCliSetupHint } from "@client/components/GeminiCliSetupHint";
 import PurposeOverrideCard from "@client/components/llmmodelconfiguration/PurposeOverrideCard";
@@ -17,6 +18,7 @@ import type {
   LlmPurposeApiKeyHints,
   LlmPurposeOverrides,
 } from "@shared/types";
+import { RefreshCw } from "lucide-react";
 import type React from "react";
 import { useDeferredValue, useEffect, useState } from "react";
 import {
@@ -25,6 +27,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -77,6 +80,9 @@ type LlmModelConfigurationProps = {
   modelProjectSelection?: TextFieldBinding;
   purposeOverrides?: PurposeOverrideBinding;
   validationSlot?: React.ReactNode;
+  onCodexAuthStatusChange?: React.ComponentProps<
+    typeof CodexAuthPanel
+  >["onStatusChange"];
 };
 
 export function LlmModelConfiguration({
@@ -97,7 +103,9 @@ export function LlmModelConfiguration({
   modelProjectSelection,
   purposeOverrides,
   validationSlot,
+  onCodexAuthStatusChange,
 }: LlmModelConfigurationProps) {
+  const [modelRefreshVersion, setModelRefreshVersion] = useState(0);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -106,12 +114,17 @@ export function LlmModelConfiguration({
   const isCodexProvider = providerConfig.normalizedProvider === "codex";
   const isGeminiCliProvider =
     providerConfig.normalizedProvider === "gemini_cli";
+  const isClaudeCliProvider =
+    providerConfig.normalizedProvider === "claude_cli";
+  const requiresExplicitDefaultModel =
+    providerConfig.normalizedProvider === "ollama" ||
+    providerConfig.normalizedProvider === "litellm";
   const deferredProvider = useDeferredValue(selectedProvider);
   const deferredBaseUrl = useDeferredValue(baseUrl.value);
   const deferredApiKey = useDeferredValue(apiKey.value);
   const supportsModelSuggestions =
     supportsLlmModelSuggestions(selectedProvider);
-  const hasAvailableApiKey = showApiKey
+  const hasAvailableApiKey = providerConfig.requiresApiKey
     ? Boolean(deferredApiKey.trim() || apiKeyHint)
     : true;
   const providerDefaultModel = getDefaultModelForProvider(
@@ -128,6 +141,7 @@ export function LlmModelConfiguration({
     }
   }, [baseUrl, showBaseUrl]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The refresh version deliberately retriggers discovery without changing connection fields.
   useEffect(() => {
     if (!supportsModelSuggestions) {
       setAvailableModels([]);
@@ -174,6 +188,7 @@ export function LlmModelConfiguration({
       cancelled = true;
     };
   }, [
+    modelRefreshVersion,
     deferredApiKey,
     deferredBaseUrl,
     deferredProvider,
@@ -193,6 +208,13 @@ export function LlmModelConfiguration({
 
   const formattedKeyHint = formatSecretHint(apiKeyHint ?? null);
   const hasSavedKey = Boolean(apiKeyHint);
+  const apiKeyLabel = providerConfig.requiresApiKey
+    ? mode === "compact"
+      ? "API key"
+      : "LLM API key"
+    : mode === "compact"
+      ? "API key (optional)"
+      : "LLM API key (optional)";
   const keyText = showApiKey ? formattedKeyHint : "Not required";
   const resolvedBaseUrl = baseUrl.value.trim() || savedBaseUrl || "-";
   const selectedDefaultModel = model.value.trim();
@@ -206,20 +228,42 @@ export function LlmModelConfiguration({
   const tailoringModel = selectedTailoringModel || previewDefaultModel;
   const projectSelectionModel =
     selectedProjectSelectionModel || previewDefaultModel;
-  const modelHelper = supportsModelSuggestions
-    ? !hasAvailableApiKey
-      ? `Add or save a ${providerConfig.label} API key to load available models.`
-      : isLoadingModels
-        ? "Loading available models..."
-        : modelsError
-          ? modelsError
-          : availableModels.length > 0
-            ? "Choose from the available text-generation models."
-            : "No text-generation models were returned."
-    : `Type the exact model name manually, or leave blank to use the ${providerConfig.label} default model.`;
+  const modelHelper: React.ReactNode = supportsModelSuggestions ? (
+    !hasAvailableApiKey ? (
+      `Add or save a ${providerConfig.label} API key to load available models.`
+    ) : isLoadingModels ? (
+      "Loading available models..."
+    ) : modelsError ? (
+      modelsError
+    ) : availableModels.length > 0 ? (
+      "Choose from the available text-generation models."
+    ) : requiresExplicitDefaultModel ? (
+      "No Ollama models were returned. Pull a model in Ollama, then choose it here before continuing."
+    ) : (
+      "No text-generation models were returned."
+    )
+  ) : isCodexProvider ? (
+    <>
+      Type the exact model name manually, or leave blank to use the{" "}
+      {providerConfig.label} default model.{" "}
+      <a
+        href="https://developers.openai.com/codex/models"
+        target="_blank"
+        rel="noreferrer"
+        className="text-foreground underline underline-offset-2"
+      >
+        find out what model name to use
+      </a>
+      .
+    </>
+  ) : (
+    `Type the exact model name manually, or leave blank to use the ${providerConfig.label} default model.`
+  );
   const defaultModelOptions = buildModelOptions({
     models: availableModels,
-    emptyLabel: `Use ${providerConfig.label} default`,
+    emptyLabel: requiresExplicitDefaultModel
+      ? `Select a ${providerConfig.label} model`
+      : `Use ${providerConfig.label} default`,
     emptyValue: "",
     fallbackValue: model.value.trim(),
   });
@@ -286,13 +330,20 @@ export function LlmModelConfiguration({
               ) : null}
               {mode === "settings" ? (
                 <p className="text-xs text-muted-foreground">
-                  Used for scoring, tailoring, and extraction.
+                  Used for scoring, tailoring, ghostwriting, and email
+                  classification.
                 </p>
               ) : null}
               <p className={providerHintClass}>{providerConfig.providerHint}</p>
             </div>
-            {isCodexProvider ? <CodexAuthPanel isBusy={disabled} /> : null}
+            {isCodexProvider ? (
+              <CodexAuthPanel
+                isBusy={disabled}
+                onStatusChange={onCodexAuthStatusChange}
+              />
+            ) : null}
             {isGeminiCliProvider ? <GeminiCliSetupHint /> : null}
+            {isClaudeCliProvider ? <ClaudeCliSetupHint /> : null}
             {showBaseUrl ? (
               <SettingsInput
                 label={mode === "compact" ? "Base URL" : "LLM base URL"}
@@ -310,7 +361,7 @@ export function LlmModelConfiguration({
             ) : null}
             {showApiKey ? (
               <SettingsInput
-                label={mode === "compact" ? "API key" : "LLM API key"}
+                label={apiKeyLabel}
                 inputProps={{
                   name: "llmApiKey",
                   value: apiKey.value,
@@ -318,7 +369,11 @@ export function LlmModelConfiguration({
                 }}
                 type="password"
                 placeholder={
-                  mode === "compact" ? "Paste a new key" : "Enter new key"
+                  providerConfig.requiresApiKey
+                    ? mode === "compact"
+                      ? "Paste a new key"
+                      : "Enter new key"
+                    : "Optional bearer token"
                 }
                 disabled={disabled}
                 error={apiKey.error}
@@ -329,7 +384,7 @@ export function LlmModelConfiguration({
                 )}
                 current={mode === "settings" ? formattedKeyHint : undefined}
               />
-            ) : mode === "compact" ? (
+            ) : mode === "compact" && !isCodexProvider ? (
               <div className="rounded-lg border border-dashed border-border/60 bg-muted/20 px-4 py-4 text-sm text-muted-foreground">
                 No API key is required for this provider.
               </div>
@@ -341,6 +396,34 @@ export function LlmModelConfiguration({
       </div>
 
       <Separator />
+
+      {supportsModelSuggestions ? (
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={
+              disabled ||
+              isLoadingModels ||
+              !hasAvailableApiKey ||
+              deferredProvider !== selectedProvider ||
+              (showBaseUrl && deferredBaseUrl !== baseUrl.value) ||
+              (showApiKey && deferredApiKey !== apiKey.value)
+            }
+            onClick={() => {
+              setIsLoadingModels(true);
+              setModelRefreshVersion((version) => version + 1);
+            }}
+          >
+            <RefreshCw
+              aria-hidden="true"
+              className={isLoadingModels ? "animate-spin" : undefined}
+            />
+            {isLoadingModels ? "Refreshing models..." : "Refresh models"}
+          </Button>
+        </div>
+      ) : null}
 
       <ModelField
         id="model"

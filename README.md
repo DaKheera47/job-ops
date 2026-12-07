@@ -53,6 +53,8 @@ docker compose up -d
 
 Open `http://localhost:3005` and follow the onboarding wizard. You'll be searching in under 10 minutes.
 
+Sign-in uses JobOps accounts by default, and can also use Google, GitHub, or any OpenID Connect provider — see the [SSO Setup Guide](https://jobops.dakheera47.com/docs/next/getting-started/sso-setup).
+
 ---
 
 ## How It Works
@@ -82,6 +84,7 @@ Open `http://localhost:3005` and follow the onboarding wizard. You'll be searchi
 | UK Visa Jobs | Sponsorship (UK) |
 | Golang Jobs | Go developers |
 | Seek | Australia/NZ (via Apify) |
+| EuroJobs | IT roles in Europe |
 | WUZZUF | Egypt (Job Board) |
 | Khamsat | Egypt (Freelance) |
 
@@ -104,11 +107,16 @@ No manual updates. No spreadsheets. See the [tracking docs](https://jobops.dakhe
 
 JobOps works with the model provider you already use:
 
+- Atlas Cloud
+- LiteLLM (self-hosted gateway to 100+ providers: Bedrock, Azure, Vertex AI, and more)
 - Codex (local app-server in Docker, authenticated with `codex login`)
 - OpenAI
+- Claude (Anthropic)
 - GLM / Zhipu AI
 - Google Gemini
 - OpenRouter
+- Requesty
+- [API Route](https://www.api-route.com/)
 - Any OpenAI-compatible endpoint (Ollama, LM Studio, etc.)
 
 ---
@@ -129,6 +137,12 @@ Don't want to self-host? JobOps Cloud gives you your own hosted instance with no
 | | [Get Started](https://buy.stripe.com/bJeeVc67v9S42AFeWj4c800) | [Get Started](https://buy.stripe.com/dRmbJ0cvT2pC2AF6pN4c801) |
 
 </div>
+
+Hosted instances may enforce per-user monthly quotas for expensive actions
+such as searches, AI tailoring, Ghostwriter generations, and PDF exports. When a
+hosted quota is exhausted, the action is blocked with a clear API error; local
+self-hosted/default mode is unaffected unless hosted quotas are explicitly
+enabled.
 
 Self-hosted will always be free and open source.
 
@@ -167,11 +181,11 @@ Open-source tools and communities that make JobOps possible:
 
 <div align="center">
 
-<a href="https://www.star-history.com/#DaKheera47/job-ops&type=date&legend=top-left">
+<a href="https://star-history.dera.page/#DaKheera47/job-ops&type=date&legend=top-left">
 <picture>
-<source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=DaKheera47/job-ops&type=date&theme=dark&legend=top-left" />
-<source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=DaKheera47/job-ops&type=date&legend=top-left" />
-<img alt="Star History Chart" src="https://api.star-history.com/svg?repos=DaKheera47/job-ops&type=date&legend=top-left" />
+<source media="(prefers-color-scheme: dark)" srcset="https://star-history.dera.page/svg?repos=DaKheera47/job-ops&type=date&theme=dark&legend=top-left" />
+<source media="(prefers-color-scheme: light)" srcset="https://star-history.dera.page/svg?repos=DaKheera47/job-ops&type=date&legend=top-left" />
+<img alt="Star History Chart" src="https://star-history.dera.page/svg?repos=DaKheera47/job-ops&type=date&legend=top-left" />
 </picture>
 </a>
 

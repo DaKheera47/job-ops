@@ -1,6 +1,8 @@
 import * as api from "@client/api";
 import { useProfile } from "@client/hooks/useProfile";
+import { useSettings } from "@client/hooks/useSettings";
 import { useTracerReadiness } from "@client/hooks/useTracerReadiness";
+import { resolveResumeProjectSelection } from "@shared/resume-projects";
 import type { Job } from "@shared/types.js";
 import {
   Check,
@@ -13,15 +15,10 @@ import type React from "react";
 import type { ComponentProps } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Tip } from "@/client/components/Tip";
 import { formatUserFacingError } from "@/client/lib/error-format";
 import { showErrorToast } from "@/client/lib/error-toast";
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   fromEditableSkillGroups,
   getOriginalHeadline,
@@ -45,7 +42,7 @@ interface TailoringWorkspaceBaseProps {
 
 interface TailoringWorkspaceEditorProps extends TailoringWorkspaceBaseProps {
   mode: "editor";
-  onUpdate: () => void | Promise<void>;
+  onUpdate: (job?: Job) => void | Promise<void>;
   onRegisterSave?: (save: () => Promise<void>) => void;
   onBeforeGenerate?: () => boolean | Promise<boolean>;
 }
@@ -60,7 +57,12 @@ interface TailoringBaseline {
 }
 
 type AutosaveStatus = "saved" | "unsaved" | "saving" | "error";
-type TailoringGenerateTarget = "all" | "summary" | "headline" | "skills";
+type TailoringGenerateTarget =
+  | "all"
+  | "summary"
+  | "headline"
+  | "skills"
+  | "projects";
 
 const AutosaveStatusIcon: React.FC<{ status: AutosaveStatus }> = ({
   status,
@@ -83,28 +85,21 @@ const AutosaveStatusIcon: React.FC<{ status: AutosaveStatus }> = ({
           : "text-emerald-400/80";
 
   return (
-    <TooltipProvider delayDuration={0}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground"
-            role="img"
-            aria-label={copy}
-          >
-            {status === "saving" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : status === "error" || status === "unsaved" ? (
-              <CircleAlert className={`h-3.5 w-3.5 ${iconClassName}`} />
-            ) : (
-              <Check className={`h-3.5 w-3.5 ${iconClassName}`} />
-            )}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>
-          <p>{copy}</p>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tip content={<p>{copy}</p>}>
+      <span
+        className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground"
+        role="img"
+        aria-label={copy}
+      >
+        {status === "saving" ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : status === "error" || status === "unsaved" ? (
+          <CircleAlert className={`h-3.5 w-3.5 ${iconClassName}`} />
+        ) : (
+          <Check className={`h-3.5 w-3.5 ${iconClassName}`} />
+        )}
+      </span>
+    </Tip>
   );
 };
 
@@ -153,7 +148,7 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
     applyIncomingDraft,
     markSavedSnapshot,
     markSavedJob,
-    handleToggleProject,
+    replaceSelectedProjects,
     handleAddSkillGroup,
     handleUpdateSkillGroup,
     handleRemoveSkillGroup,
@@ -173,6 +168,7 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
   const persistedPayloadKeyRef = useRef(savedPayloadKey);
   const isMountedRef = useRef(true);
   const { profile, error: profileError } = useProfile();
+  const { settings, isLoading: isSettingsLoading } = useSettings();
   const { readiness: tracerReadiness, isChecking: isTracerReadinessChecking } =
     useTracerReadiness();
 
@@ -241,20 +237,21 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
     persistedPayloadKeyRef.current = savedPayloadKey;
   }, [savedPayloadKey]);
 
-  useEffect(() => {
-    return () => {
-      isMountedRef.current = false;
-      if (autosaveTimerRef.current) {
-        clearTimeout(autosaveTimerRef.current);
-      }
-    };
-  }, []);
+  const flushAutosaveRef = useRef<() => Promise<void>>(async () => {});
 
   const runAutosaveLoop = useCallback(async () => {
-    if (saveInFlightRef.current) {
+    const inFlight = saveInFlightRef.current;
+    if (inFlight) {
       saveAgainRef.current = true;
-      await saveInFlightRef.current;
-      return;
+      await inFlight;
+      if (saveInFlightRef.current) return;
+      if (
+        !latestPayloadRef.current ||
+        getTailoringSavePayloadKey(latestPayloadRef.current) ===
+          persistedPayloadKeyRef.current
+      ) {
+        return;
+      }
     }
 
     const savePromise = (async () => {
@@ -275,6 +272,8 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
           if (isMountedRef.current) setAutosaveStatus("saving");
           const snapshotKey = getTailoringSavePayloadKey(snapshot);
           const updatedJob = await api.updateJob(props.job.id, snapshot);
+          // Keep parent/cache in sync even if this editor already unmounted.
+          void props.onUpdate(updatedJob);
           if (!isMountedRef.current) return;
           const updatedPayload = toSavePayloadFromJob(updatedJob);
 
@@ -318,7 +317,7 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
 
     saveInFlightRef.current = savePromise;
     await savePromise;
-  }, [markSavedJob, markSavedSnapshot, props.job.id]);
+  }, [markSavedJob, markSavedSnapshot, props.job.id, props.onUpdate]);
 
   const flushAutosave = useCallback(async () => {
     if (autosaveTimerRef.current) {
@@ -338,6 +337,15 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
       await runAutosaveLoop();
     }
   }, [runAutosaveLoop]);
+
+  flushAutosaveRef.current = flushAutosave;
+
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false;
+      void flushAutosaveRef.current();
+    };
+  }, []);
 
   useEffect(() => {
     if (autosaveTimerRef.current) {
@@ -384,7 +392,8 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
 
         const updatedJob = await api.summarizeJob(props.job.id, {
           force: true,
-          fields: target === "all" ? undefined : [target],
+          fields:
+            target === "all" ? ["summary", "headline", "skills"] : [target],
         });
         applyIncomingDraft(updatedJob);
         setAiBaseline(toBaselineFromJob(updatedJob));
@@ -418,6 +427,39 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
   const handleGenerateSkills = useCallback(async () => {
     await handleGenerateTailoring("skills");
   }, [handleGenerateTailoring]);
+
+  const handleGenerateProjects = useCallback(async () => {
+    await handleGenerateTailoring("projects");
+  }, [handleGenerateTailoring]);
+
+  const handleToggleProject = useCallback(
+    (id: string) => {
+      const resumeProjects = settings?.resumeProjects.value;
+      if (!resumeProjects) return;
+      const resolution = resolveResumeProjectSelection({
+        catalog,
+        resumeProjects,
+        selectedProjectIds: [...selectedIds],
+      });
+      if (!resolution.aiSelectableIds.includes(id)) return;
+
+      const mustIncludeSet = new Set(resolution.mustIncludeIds);
+      const next = resolution.effectiveSelectedIds.filter(
+        (projectId) => !mustIncludeSet.has(projectId),
+      );
+      const index = next.indexOf(id);
+      if (index >= 0) next.splice(index, 1);
+      else if (resolution.effectiveSelectedIds.length < resolution.targetCount)
+        next.push(id);
+      replaceSelectedProjects(next);
+    },
+    [
+      catalog,
+      replaceSelectedProjects,
+      selectedIds,
+      settings?.resumeProjects.value,
+    ],
+  );
 
   const handleGeneratePdf = useCallback(async () => {
     try {
@@ -483,6 +525,8 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
       jobDescription,
       skillsDraft,
       selectedIds,
+      resumeProjectsSettings: settings?.resumeProjects.value ?? null,
+      isResumeProjectsSettingsLoading: isSettingsLoading,
       tracerLinksEnabled,
       tracerEnableBlocked,
       tracerEnableBlockedReason,
@@ -493,11 +537,13 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
         generateTarget === "skills"
           ? generateTarget
           : null,
+      isGeneratingProjects: generateTarget === "projects",
       openSkillGroupId,
       disableInputs,
       onGenerateSummary: handleGenerateSummary,
       onGenerateHeadline: handleGenerateHeadline,
       onGenerateSkills: handleGenerateSkills,
+      onGenerateProjects: handleGenerateProjects,
       onSummaryChange: setSummary,
       onHeadlineChange: setHeadline,
       onUndoSummary: handleUndoSummary,
@@ -534,6 +580,8 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
       jobDescription,
       skillsDraft,
       selectedIds,
+      settings?.resumeProjects.value,
+      isSettingsLoading,
       tracerLinksEnabled,
       tracerEnableBlocked,
       tracerEnableBlockedReason,
@@ -544,6 +592,7 @@ export const TailoringWorkspace: React.FC<TailoringWorkspaceProps> = (
       handleGenerateSummary,
       handleGenerateHeadline,
       handleGenerateSkills,
+      handleGenerateProjects,
       setSummary,
       setHeadline,
       handleUndoSummary,

@@ -16,9 +16,23 @@ const requestContext = vi.hoisted(() => ({
   getRequestId: vi.fn(() => "req-123"),
 }));
 
+const { codexCallJsonMock, MockCodexClientClass } = vi.hoisted(() => {
+  const callJson = vi.fn();
+  class MockCodexClientClass {
+    callJson = callJson;
+  }
+  return { codexCallJsonMock: callJson, MockCodexClientClass };
+});
+
 vi.mock("@server/services/modelSelection", () => modelSelection);
-vi.mock("./index", () => designResumeService);
+vi.mock("./index", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./index")>()),
+  ...designResumeService,
+}));
 vi.mock("@server/infra/request-context", () => requestContext);
+vi.mock("@server/services/llm/codex/client", () => ({
+  CodexClient: MockCodexClientClass,
+}));
 vi.mock("pdf-parse", () => ({
   default: vi.fn(),
 }));
@@ -89,6 +103,10 @@ describe("importDesignResumeFromFile", () => {
     vi.mocked(pdfParse).mockResolvedValue(
       makePdfParseResult("Taylor Quinn\nSenior Engineer"),
     );
+    codexCallJsonMock.mockResolvedValue({
+      text: JSON.stringify(buildDefaultReactiveResumeDocument()),
+      turnId: "turn-1",
+    });
     modelSelection.resolveLlmRuntimeSettings.mockResolvedValue({
       provider: "openai",
       model: "gpt-4.1",
@@ -104,6 +122,23 @@ describe("importDesignResumeFromFile", () => {
   it("imports Reactive Resume JSON directly without model extraction", async () => {
     const resumeJson = buildDefaultReactiveResumeDocument() as DesignResumeJson;
     resumeJson.basics.name = "Jordan Park";
+    resumeJson.sections.experience.items = [
+      {
+        id: "experience-1",
+        hidden: false,
+        company: "Acme",
+        position: "Engineer",
+        location: "",
+        period: "",
+        website: {
+          url: "https://acme.example.com",
+          label: "",
+          inlineLink: true,
+        },
+        description: "",
+        roles: [],
+      },
+    ];
 
     const result = await importDesignResumeFromFile({
       fileName: "resume.json",
@@ -126,6 +161,9 @@ describe("importDesignResumeFromFile", () => {
       sourceResumeId: null,
     });
     expect(result.resumeJson.basics.name).toBe("Jordan Park");
+    expect(
+      result.resumeJson.sections.experience.items[0]?.website.inlineLink,
+    ).toBe(true);
   });
 
   it("accepts data-wrapped Reactive Resume JSON exports", async () => {
@@ -150,6 +188,57 @@ describe("importDesignResumeFromFile", () => {
         sourceResumeId: null,
       }),
     );
+  });
+
+  it("generates missing project ids when importing Reactive Resume JSON", async () => {
+    const resumeJson = buildDefaultReactiveResumeDocument() as DesignResumeJson;
+    resumeJson.sections.projects.items = [
+      {
+        id: "",
+        hidden: false,
+        name: "Blank ID",
+        period: "2024",
+        website: { url: "", label: "" },
+        description: "Blank ID project",
+        options: { showLinkInTitle: false },
+      },
+      {
+        id: "   ",
+        hidden: false,
+        name: "Whitespace ID",
+        period: "2025",
+        website: { url: "", label: "" },
+        description: "Whitespace ID project",
+        options: { showLinkInTitle: false },
+      },
+      {
+        id: "project-keep",
+        hidden: false,
+        name: "Existing ID",
+        period: "2026",
+        website: { url: "", label: "" },
+        description: "Existing ID project",
+        options: { showLinkInTitle: false },
+      },
+    ];
+
+    const result = await importDesignResumeFromFile({
+      fileName: "resume.json",
+      mediaType: "application/json",
+      dataBase64: Buffer.from(JSON.stringify(resumeJson), "utf8").toString(
+        "base64",
+      ),
+    });
+
+    const projectIds = result.resumeJson.sections.projects.items.map(
+      (project) => project.id,
+    );
+
+    expect(projectIds[0]).toEqual(expect.any(String));
+    expect(projectIds[0]?.trim()).not.toBe("");
+    expect(projectIds[1]).toEqual(expect.any(String));
+    expect(projectIds[1]?.trim()).not.toBe("");
+    expect(projectIds[2]).toBe("project-keep");
   });
 
   it("rejects non Reactive Resume JSON files", async () => {
@@ -244,6 +333,70 @@ describe("importDesignResumeFromFile", () => {
     expect(result.title).toBe("Taylor Resume");
   });
 
+  it("generates missing project ids when importing AI-extracted resume files", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          output_text: `{
+  "basics": { "name": "Taylor Quinn" },
+  "sections": {
+    "projects": {
+      "items": [
+        {
+          "id": "",
+          "name": "Blank ID",
+          "period": "2024",
+          "description": "Blank ID project"
+        },
+        {
+          "id": "   ",
+          "name": "Whitespace ID",
+          "period": "2025",
+          "description": "Whitespace ID project"
+        },
+        {
+          "name": "Missing ID",
+          "period": "2026",
+          "description": "Missing ID project"
+        },
+        {
+          "id": "project-keep",
+          "name": "Existing ID",
+          "period": "2027",
+          "description": "Existing ID project"
+        }
+      ]
+    }
+  }
+}`,
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
+    );
+
+    const result = await importDesignResumeFromFile({
+      fileName: "resume.pdf",
+      mediaType: "application/pdf",
+      dataBase64: Buffer.from("pdf-data").toString("base64"),
+    });
+
+    const projectIds = result.resumeJson.sections.projects.items.map(
+      (project) => project.id,
+    );
+
+    expect(projectIds).toHaveLength(4);
+    expect(projectIds[0]).toEqual(expect.any(String));
+    expect(projectIds[0]?.trim()).not.toBe("");
+    expect(projectIds[1]).toEqual(expect.any(String));
+    expect(projectIds[1]?.trim()).not.toBe("");
+    expect(projectIds[2]).toEqual(expect.any(String));
+    expect(projectIds[2]?.trim()).not.toBe("");
+    expect(projectIds[3]).toBe("project-keep");
+  });
+
   it("extracts DOCX text locally before sending it to Gemini", async () => {
     modelSelection.resolveLlmRuntimeSettings.mockResolvedValueOnce({
       provider: "gemini",
@@ -302,6 +455,108 @@ describe("importDesignResumeFromFile", () => {
     );
     expect(contents[0]?.parts?.[0]?.text).toContain("Taylor Quinn");
     expect(contents[0]?.parts?.[0]?.text).toContain("Senior Engineer");
+  });
+
+  it("sends PDFs to Anthropic as native document blocks", async () => {
+    modelSelection.resolveLlmRuntimeSettings.mockResolvedValueOnce({
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      baseUrl: null,
+      apiKey: "sk-ant-test",
+    });
+
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          content: [
+            { type: "text", text: '{"basics":{"name":"Taylor Quinn"}}' },
+          ],
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
+    );
+
+    await importDesignResumeFromFile({
+      fileName: "resume.pdf",
+      mediaType: "application/pdf",
+      dataBase64: Buffer.from("pdf-data").toString("base64"),
+    });
+
+    expect(fetch).toHaveBeenCalledWith(
+      "https://api.anthropic.com/v1/messages",
+      expect.any(Object),
+    );
+
+    const fetchCall = vi.mocked(fetch).mock.calls[0];
+    const init = fetchCall?.[1] as RequestInit;
+    const headers = init.headers as Record<string, string>;
+    expect(headers["x-api-key"]).toBe("sk-ant-test");
+    expect(headers["anthropic-version"]).toBe("2023-06-01");
+
+    const parsedBody = JSON.parse(String(init.body)) as {
+      model: string;
+      system: string;
+      messages: Array<{ content: Array<Record<string, unknown>> }>;
+    };
+    expect(parsedBody.model).toBe("claude-sonnet-4-6");
+    expect(parsedBody.system).toBeTruthy();
+    expect(parsedBody.messages[0]?.content).toContainEqual({
+      type: "document",
+      source: {
+        type: "base64",
+        media_type: "application/pdf",
+        data: Buffer.from("pdf-data").toString("base64"),
+      },
+    });
+    expect(pdfParse).not.toHaveBeenCalled();
+    expect(
+      designResumeService.replaceCurrentDesignResumeDocument,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resumeJson: expect.objectContaining({
+          basics: expect.objectContaining({ name: "Taylor Quinn" }),
+        }),
+      }),
+    );
+  });
+
+  it("extracts DOCX text locally before sending it to Anthropic", async () => {
+    modelSelection.resolveLlmRuntimeSettings.mockResolvedValueOnce({
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      baseUrl: null,
+      apiKey: "sk-ant-test",
+    });
+
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          content: [
+            { type: "text", text: '{"basics":{"name":"Taylor Quinn"}}' },
+          ],
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
+    );
+
+    await importDesignResumeFromFile({
+      fileName: "resume.docx",
+      mediaType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      dataBase64: await makeDocxBase64("Taylor Quinn\nSenior Engineer"),
+    });
+
+    const init = vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit;
+    const body = String(init.body);
+    expect(body).not.toContain('"type":"document"');
+    expect(body).toContain("The resume file was uploaded as DOCX");
+    expect(body).toContain("Senior Engineer");
   });
 
   it("repairs Gemini JSON with unescaped quotes inside description fields", async () => {
@@ -887,7 +1142,7 @@ describe("importDesignResumeFromFile", () => {
     ).not.toHaveBeenCalled();
   });
 
-  it("returns a capability error when the configured provider is unsupported", async () => {
+  it("extracts PDF text locally and imports resumes with Codex", async () => {
     modelSelection.resolveLlmRuntimeSettings.mockResolvedValueOnce({
       provider: "codex",
       model: "gpt-5",
@@ -895,16 +1150,44 @@ describe("importDesignResumeFromFile", () => {
       apiKey: null,
     });
 
-    await expect(
-      importDesignResumeFromFile({
-        fileName: "resume.pdf",
-        mediaType: "application/pdf",
-        dataBase64: Buffer.from("pdf-data").toString("base64"),
-      }),
-    ).rejects.toMatchObject({
-      status: 503,
-      message: expect.stringContaining("Resume file import is not available"),
+    await importDesignResumeFromFile({
+      fileName: "resume.pdf",
+      mediaType: "application/pdf",
+      dataBase64: Buffer.from("pdf-data").toString("base64"),
     });
+
+    expect(codexCallJsonMock).toHaveBeenCalledOnce();
+    expect(codexCallJsonMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jsonSchema: expect.objectContaining({
+          name: "codex_output_schema",
+          schema: expect.objectContaining({
+            additionalProperties: false,
+            properties: expect.objectContaining({
+              basics: expect.objectContaining({
+                additionalProperties: false,
+              }),
+              sections: expect.objectContaining({
+                additionalProperties: false,
+              }),
+            }),
+            required: [
+              "picture",
+              "basics",
+              "summary",
+              "sections",
+              "customSections",
+              "metadata",
+            ],
+          }),
+        }),
+      }),
+    );
+    expect(
+      codexCallJsonMock.mock.calls[0]?.[0].messages[1]?.content,
+    ).not.toContain('property named "json"');
+    expect(pdfParse).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("does not misclassify unrelated upstream errors as file capability failures", async () => {

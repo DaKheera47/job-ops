@@ -44,6 +44,13 @@ It exists to ensure:
 
 ## How to use it
 
+### Find opportunities or add an existing job
+
+- Select **Find jobs** to describe a search or enter its criteria, review the existing configuration form, then select **Run search**.
+- Select **Add a job** to import a link, description, or PDF you already have.
+
+See [Find jobs](/docs/next/features/pipeline-run) for the search review flow.
+
 ### Intended ready flow
 
 1. Manual flow:
@@ -55,6 +62,11 @@ It exists to ensure:
    1. Pipeline scores discovered jobs.
    2. Top jobs above threshold are auto-processed.
    3. Jobs move directly to `ready` with generated PDFs.
+
+When you select a job, the detail panel shows the available title, employer,
+status, and listing information immediately. A loading skeleton fills the
+remaining detail area until the full job arrives. If that request fails, use
+**Retry** in the panel; actions that require full details stay unavailable.
 
 ### Using the Filters panel
 
@@ -76,7 +88,6 @@ Date filters work on every jobs tab:
 
 - `Ready`
 - `Discovered`
-- `Applied`
 - `All Jobs`
 
 Available date dimensions:
@@ -224,7 +235,6 @@ curl -X POST "http://localhost:3001/api/jobs/<jobId>/generate-pdf"
 
 - Open `Filters` and confirm at least one date dimension is selected.
 - Check that your date range matches the lifecycle timestamp you care about.
-- Remember that `Applied` still means jobs currently in the `applied` status, while `All Jobs` can be used for broader historical browsing.
 
 ## Related pages
 

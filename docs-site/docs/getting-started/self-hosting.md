@@ -13,7 +13,110 @@ The easiest way to run JobOps is via Docker Compose. The app is self-configuring
 
 ## 1) Start the stack
 
-No environment variables are required to boot:
+Example Docker Compose file:
+
+```yaml
+---
+services:
+  job-ops:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      secrets:
+        - github_token
+    image: ghcr.io/dakheera47/job-ops:latest
+    container_name: job-ops
+    ports:
+      - "3005:3001"
+    volumes:
+      # Persist database and generated PDFs
+      - ./data:/app/data
+      # Persist Codex login/session data for app-server provider
+      - codex-home:/app/codex-home
+    environment:
+      # Server config
+      - NODE_ENV=production
+      - PORT=3001
+
+      # Python path (uses system python in container)
+      - PYTHON_PATH=/usr/bin/python3
+      # Codex runtime home (stores auth and config)
+      - CODEX_HOME=/app/codex-home
+
+    env_file:
+      - path: ./.env
+        required: false
+    develop:
+      watch:
+        # Rebuild container when package.json changes
+        - path: ./orchestrator/package.json
+          action: rebuild
+        - path: ./orchestrator/package-lock.json
+          action: rebuild
+        # Sync source code changes and rebuild inside container
+        - path: ./orchestrator/src
+          target: /app/orchestrator/src
+          action: sync+restart
+        - path: ./visa-sponsor-providers
+          target: /app/visa-sponsor-providers
+          action: sync+restart
+        - path: ./career-boards/bamboohr/src
+          target: /app/career-boards/bamboohr/src
+          action: sync+restart
+        - path: ./career-boards/workday/src
+          target: /app/career-boards/workday/src
+          action: sync+restart
+        # Sync extractor changes
+        - path: ./extractors/gradcracker/src
+          target: /app/extractors/gradcracker/src
+          action: sync+restart
+        - path: ./extractors/hiringcafe/src
+          target: /app/extractors/hiringcafe/src
+          action: sync+restart
+        - path: ./extractors/ukvisajobs/src
+          target: /app/extractors/ukvisajobs/src
+          action: sync+restart
+        - path: ./extractors/workingnomads/src
+          target: /app/extractors/workingnomads/src
+          action: sync+restart
+        - path: ./extractors/golangjobs/src
+          target: /app/extractors/golangjobs/src
+          action: sync+restart
+        - path: ./extractors/jobindex/src
+          target: /app/extractors/jobindex/src
+          action: sync+restart
+        - path: ./extractors/seek/src
+          target: /app/extractors/seek/src
+          action: sync+restart
+        - path: ./extractors/jobspy
+          target: /app/extractors/jobspy
+          action: sync+restart
+        - path: ./extractors/naukri
+          target: /app/extractors/naukri
+          action: sync+restart
+        - path: ./extractors/fiveamsat
+          target: /app/extractors/fiveamsat
+          action: sync+restart
+        - path: ./extractors/wazzuf
+          target: /app/extractors/wazzuf
+          action: sync+restart
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+secrets:
+  github_token:
+    environment: GITHUB_TOKEN
+
+volumes:
+  codex-home:
+```
+
+No environment variables are required to boot.
 
 ```bash
 docker compose up -d
@@ -45,17 +148,63 @@ Open:
 
 - **Dashboard**: `http://localhost:3005`
 
-The onboarding wizard helps you validate and save:
+The onboarding flow saves three durable setup decisions:
 
-1. **LLM Provider**: OpenRouter by default (or OpenAI/GLM/Gemini/local URL).
-2. **Import your current resume**: Either upload a PDF/DOCX into JobOps or choose the Reactive Resume option and connect with your v5 API key.
-3. **Search terms**: JobOps generates a first list of job-title search terms from your selected resume. Edit or regenerate them before saving.
+1. **Workspace account**: On brand-new installs, create the first username/password account directly in onboarding. This first account becomes the system admin and owns the initial private workspace.
+2. **Search preferences**: Select a required country, optionally enter preferred cities, and choose workplace styles. Remote, hybrid, and onsite are selected by default, and visa sponsorship is enabled by default. JobOps applies these values as defaults for future runs and sponsor-aware features.
+3. **LLM provider**: Choose OpenRouter by default, or connect another supported hosted or local provider such as Atlas Cloud or a LiteLLM proxy. The step completes only after the server verifies and persists the connection.
+4. **Resume review**: Upload a PDF/DOCX/Reactive Resume JSON, or connect Reactive Resume. JobOps shows the parsed resume and requires confirmation of the current document before setup completes.
 
-Create the first username/password account from the sign-in screen before opening private APIs. This first account becomes the system admin and owns the initial private workspace.
+Search terms are not part of onboarding. Choose or edit them when starting your first run.
 
-Settings and user accounts are saved to the local database. If you are upgrading an older single-user install, JobOps migrates existing rows into one default private workspace. When `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` are present during that migration, they seed the first system admin account; otherwise the sign-in screen requires first-run setup before private APIs are usable.
+Settings and user accounts are saved to the local database. If you are upgrading an older single-user install, JobOps migrates existing rows into one default private workspace. When `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` are present during that migration, they seed the first system admin account; otherwise onboarding requires first-run account setup before private APIs are usable.
 
 System admins can create more users from **Settings → Environment & Workspaces**. Each created user receives a separate private workspace with isolated jobs, settings, resumes, integrations, PDFs, pipeline runs, chat, analytics, and post-application data.
+
+## Hosted single-tenant mode
+
+JobOps defaults to local/self-hosted mode when hosted flags are unset. Hosted mode is an env-gated deployment mode for running one configured tenant with multiple users in that tenant.
+
+To enable hosted mode, set:
+
+```bash
+JOBOPS_APP_MODE=hosted
+JOBOPS_HOSTED_TENANT_ID=tenant_hosted
+```
+
+`JOBOPS_HOSTED_TENANT_ID` is required in hosted mode. JobOps fails startup if `JOBOPS_APP_MODE=hosted` is set without a hosted tenant ID. The tenant must already exist in the database before hosted signup can create users for it; hosted signup does not create tenants.
+
+Optional hosted capabilities default to disabled:
+
+```bash
+JOBOPS_HOSTED_SIGNUPS_ENABLED=false
+JOBOPS_HOSTED_PLATFORM_LLM_ENABLED=false
+JOBOPS_HOSTED_QUOTAS_ENABLED=false
+```
+
+These flags only affect hosted mode. Leaving `JOBOPS_APP_MODE` unset keeps the current first-run setup, private-workspace user creation, settings, and local behavior unchanged.
+
+When `JOBOPS_HOSTED_PLATFORM_LLM_ENABLED=true`, every hosted account uses the deployment's configured LLM provider, model, and credentials. Free and Pro accounts share that AI configuration; their monthly hosted limits remain different.
+
+When hosted mode is active, first-run setup is disabled. Hosted users must be created through hosted signup when `JOBOPS_HOSTED_SIGNUPS_ENABLED=true`, or by a later tenant-owner/admin user-management flow. Hosted signup appears on `/sign-in` as a **Create account** tab only when hosted mode and hosted signups are both enabled.
+
+The Tracking Inbox is available only in local/self-hosted mode. Hosted mode hides it from navigation and redirects direct `/tracking-inbox` links to **Overview**.
+
+## Single sign-on
+
+JobOps can accept sign-ins from Google, GitHub, or a generic OpenID Connect provider alongside its own username/password accounts. Providers are enabled with environment variables, and each user connects one from **Settings → Environment & Workspaces → Security → Connected accounts**.
+
+Behind a TLS-terminating reverse proxy, set the public URL explicitly so the registered redirect URI matches:
+
+```bash
+SSO_REDIRECT_BASE_URL=https://your-domain.com
+SSO_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+SSO_GOOGLE_CLIENT_SECRET=your-client-secret
+```
+
+For provider-by-provider setup, redirect URIs, and just-in-time account creation, see:
+
+- [Single Sign-On Setup](/docs/next/getting-started/sso-setup)
 
 ## Codex sign-in
 

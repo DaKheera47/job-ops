@@ -1,6 +1,7 @@
 // src/server/services/modelSelection.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as settingsRepo from "../repositories/settings";
+import { getCurrentAccountEntitlements } from "./account-entitlements";
 import { resolveLlmModel, resolveLlmRuntimeSettings } from "./modelSelection";
 import { pickProjectIdsForJob } from "./projectSelection";
 import { scoreJobSuitability } from "./scorer";
@@ -17,6 +18,11 @@ vi.mock("./settings", () => ({
   getEffectiveSettings: vi.fn(),
 }));
 
+vi.mock("./account-entitlements", () => ({
+  getCurrentAccountEntitlements: vi.fn(),
+  FREE_HOSTED_MONTHLY_LIMITS: {},
+}));
+
 describe("Model Selection Logic", () => {
   const originalEnv = process.env;
 
@@ -28,6 +34,15 @@ describe("Model Selection Logic", () => {
       OPENROUTER_API_KEY: "test-key",
       MODEL: "env-model",
     };
+    delete process.env.JOBOPS_APP_MODE;
+    delete process.env.JOBOPS_HOSTED_TENANT_ID;
+    vi.mocked(getCurrentAccountEntitlements).mockResolvedValue({
+      plan: "free",
+      platformAiIncluded: false,
+      userEditableLlmSettings: true,
+      hostedLimits: {} as never,
+      subscription: null,
+    });
 
     vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
       llmApiKey: "test-key",
@@ -80,6 +95,76 @@ describe("Model Selection Logic", () => {
           },
         ],
       }),
+    });
+  });
+
+  describe("Hosted AI entitlement boundary", () => {
+    beforeEach(() => {
+      process.env.JOBOPS_APP_MODE = "hosted";
+      process.env.JOBOPS_HOSTED_TENANT_ID = "tenant_hosted";
+      process.env.JOBOPS_HOSTED_PLATFORM_LLM_ENABLED = "true";
+      process.env.LLM_PROVIDER = "openai";
+      process.env.LLM_API_KEY = "sk-platform";
+      process.env.MODEL = "platform-model";
+    });
+
+    it("uses stored BYOK but never platform environment credentials for Free", async () => {
+      vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+        llmProvider: "openai",
+        model: "user-model",
+        llmApiKey: "sk-user",
+      });
+
+      await expect(resolveLlmRuntimeSettings()).resolves.toMatchObject({
+        provider: "openai",
+        model: "user-model",
+        apiKey: "sk-user",
+        allowEnvironmentCredentials: false,
+        allowCliProviders: false,
+      });
+
+      vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+        llmProvider: "openai",
+      });
+      await expect(resolveLlmRuntimeSettings()).resolves.toMatchObject({
+        provider: "openai",
+        apiKey: null,
+      });
+    });
+
+    it("cannot select a process-authenticated CLI provider for Free", async () => {
+      vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+        llmProvider: "codex",
+      });
+
+      await expect(resolveLlmRuntimeSettings()).resolves.toMatchObject({
+        provider: "openrouter",
+        apiKey: null,
+        allowCliProviders: false,
+      });
+    });
+
+    it("uses platform provider, model, and credentials for hosted Free", async () => {
+      vi.mocked(getCurrentAccountEntitlements).mockResolvedValue({
+        plan: "free",
+        platformAiIncluded: true,
+        userEditableLlmSettings: false,
+        hostedLimits: {} as never,
+        subscription: null,
+      });
+      vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+        llmProvider: "openrouter",
+        model: "user-model",
+        llmApiKey: "sk-user",
+      });
+
+      await expect(resolveLlmRuntimeSettings()).resolves.toMatchObject({
+        provider: "openai",
+        model: "platform-model",
+        apiKey: "sk-platform",
+        allowEnvironmentCredentials: true,
+        allowCliProviders: true,
+      });
     });
   });
 
@@ -370,7 +455,92 @@ describe("Model Selection Logic", () => {
       );
     });
 
-    it("should not inherit the global model when tailoring uses Codex with no model override", async () => {
+    it("uses Anthropic defaults for a purpose-specific provider override", async () => {
+      vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+        llmApiKey: "sk-global",
+        llmPurposeApiKeys: JSON.stringify({ tailoring: "sk-ant" }),
+      });
+      vi.mocked(getEffectiveSettings).mockResolvedValue({
+        model: {
+          value: "llama3.2",
+          default: "llama3.2",
+          override: "llama3.2",
+        },
+        modelScorer: { value: "llama3.2", override: null },
+        modelTailoring: { value: "claude-sonnet-4-6", override: null },
+        modelProjectSelection: { value: "llama3.2", override: null },
+        llmProvider: {
+          value: "ollama",
+          default: "ollama",
+          override: "ollama",
+        },
+        llmBaseUrl: {
+          value: "http://localhost:11434",
+          default: "http://localhost:11434",
+          override: null,
+        },
+        llmPurposeOverrides: {
+          value: {
+            tailoring: { provider: "anthropic" },
+          },
+          default: {},
+          override: {
+            tailoring: { provider: "anthropic" },
+          },
+        },
+      } as any);
+
+      await expect(
+        resolveLlmRuntimeSettings("tailoring"),
+      ).resolves.toMatchObject({
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-ant",
+      });
+    });
+
+    it("does not carry stale OpenRouter base URLs into native Anthropic", async () => {
+      vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+        llmApiKey: "sk-ant",
+      });
+      vi.mocked(getEffectiveSettings).mockResolvedValue({
+        model: {
+          value: "claude-sonnet-4-6",
+          default: "claude-sonnet-4-6",
+          override: null,
+        },
+        modelScorer: { value: "claude-sonnet-4-6", override: null },
+        modelTailoring: { value: "claude-sonnet-4-6", override: null },
+        modelProjectSelection: { value: "claude-sonnet-4-6", override: null },
+        llmProvider: {
+          value: "anthropic",
+          default: "anthropic",
+          override: "anthropic",
+        },
+        llmBaseUrl: {
+          value: "https://openrouter.ai",
+          default: "https://openrouter.ai",
+          override: "https://openrouter.ai",
+        },
+        llmPurposeOverrides: {
+          value: {},
+          default: {},
+          override: {},
+        },
+      } as any);
+
+      await expect(
+        resolveLlmRuntimeSettings("tailoring"),
+      ).resolves.toMatchObject({
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-ant",
+      });
+    });
+
+    it("uses the Codex default model when tailoring uses Codex with no model override", async () => {
       vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({});
       vi.mocked(getEffectiveSettings).mockResolvedValue({
         model: {
@@ -402,12 +572,25 @@ describe("Model Selection Logic", () => {
         },
       } as any);
 
-      await expect(resolveLlmModel("tailoring")).resolves.toBe("");
+      await expect(resolveLlmModel("tailoring")).resolves.toBe("gpt-5.4-mini");
       await expect(
         resolveLlmRuntimeSettings("tailoring"),
       ).resolves.toMatchObject({
         provider: "codex",
-        model: "",
+        model: "gpt-5.4-mini",
+      });
+    });
+
+    it("resolves OPENROUTER_API_KEY from env when no stored key is set", async () => {
+      delete process.env.LLM_API_KEY;
+      process.env.OPENROUTER_API_KEY = "sk-openrouter-only";
+      vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+        llmApiKey: "",
+      });
+
+      await expect(resolveLlmRuntimeSettings()).resolves.toMatchObject({
+        provider: "openrouter",
+        apiKey: "sk-openrouter-only",
       });
     });
   });
@@ -439,7 +622,7 @@ describe("Model Selection Logic", () => {
       } as any);
 
       await pickProjectIdsForJob({
-        jobDescription: "desc",
+        jobDescription: "<p>desc</p>",
         eligibleProjects: [
           {
             id: "1",
@@ -454,6 +637,10 @@ describe("Model Selection Logic", () => {
       const fetchCall = vi.mocked(fetch).mock.calls[0];
       const body = JSON.parse(fetchCall[1]?.body as string);
       expect(body.model).toBe("specific-project-model");
+      expect(body.messages[0].content).not.toContain("<p>");
+      expect(body.messages[0].content).toContain(
+        'Candidate projects (pick from these IDs only):\n[{"id":"1"',
+      );
     });
 
     it("should fall back to global model when specific not set", async () => {

@@ -21,6 +21,7 @@ It lets you configure:
 - Reactive Resume project selection
 - Tracer Links readiness verification
 - Backup and scoring rules
+- Hosted plan, billing, and monthly usage
 - Data-clearing actions in the Danger Zone
 
 ## Why it exists
@@ -38,11 +39,18 @@ Settings gives you runtime overrides for the key parts of discovery, scoring, ta
 
 ## Section-by-section guide
 
+### Plan & Billing
+
+This section appears in hosted deployments. It shows your current Free or Pro plan, subscription controls, and monthly usage for job-source searches, pipeline runs, AI operations, Ghostwriter generations, and PDF exports.
+
+Each meter includes completed usage and work currently in progress. Limits reset monthly. If hosted quotas are disabled for the workspace, the section says so instead of showing meters.
+
 ### Model
 
 ![Model settings section](/img/features/settings-model-section.png)
 
-- Choose provider (`openrouter`, `lmstudio`, `ollama`, `openai`, `glm`, `gemini`, `gemini_cli`, `codex`)
+- In hosted deployments with platform-managed LLM enabled, this section is hidden because provider, API key, and model selection are managed by the hosted platform.
+- Choose provider (`atlascloud`, `litellm`, `openrouter`, `orcarouter`, `requesty`, `api_route`, `lmstudio`, `ollama`, `openai`, `glm`, `gemini`, `gemini_cli`, `claude_cli`, `codex`)
 - Set provider-specific base URL/API key when required
 - Configure the default model/runtime, plus purpose-specific overrides for:
   - Scoring
@@ -51,17 +59,29 @@ Settings gives you runtime overrides for the key parts of discovery, scoring, ta
 - Purpose overrides can inherit the default provider or use a different provider, base URL, API key, and model. For example, you can use `ollama` locally by default and route tailoring to `openai` or `openrouter`.
 - Purpose API keys are stored as secrets. The settings response shows only redacted hints.
 - Provider defaults are applied automatically when the model fields are left blank:
+  - `atlascloud` defaults to `deepseek-ai/deepseek-v3.2`
+  - `api_route` defaults to `gpt-6.1-sol`; select a different model if your key cannot access it
   - `openai` defaults to `gpt-5.4-mini`
+  - `codex` defaults to `gpt-5.4-mini`
   - `glm` defaults to `glm-5.1`
   - `gemini` and `gemini_cli` default to `google/gemini-3-flash-preview`
+  - `claude_cli` defaults to `claude-sonnet-5`
+  - `litellm` and `ollama` have no default; pick one of the models the server offers
 - The settings page shows provider-aware model pickers for:
+  - `atlascloud`: console-visible text models from the live Atlas Cloud catalog
+  - `litellm`: chat models configured on your LiteLLM proxy (embedding, image and audio deployments are filtered out using `/model/info`; keys that cannot read it fall back to `/v1/models`)
   - `openai`: available text-generation models only
   - `glm`: available GLM text-generation models from the configured BigModel-compatible endpoint
   - `gemini`: available Gemini text-generation models only
   - `gemini_cli`: a curated list of Gemini model ids the CLI typically supports (install [Gemini CLI](https://www.npmjs.com/package/@google/gemini-cli), run `gemini` and complete Google sign-in, or set `GEMINI_API_KEY` for the CLI; JobOps spawns headless `gemini -p ...` with `--approval-mode plan` and no JobOps API key field). **Resume import** uses the CLI with extracted text: DOCX is parsed locally; PDF uses local text extraction then JSON extraction via the CLI (scanned PDFs without a text layer may not import well).
+  - `claude_cli`: a curated list of Claude model ids (install [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code), run `claude setup-token` to mint a long-lived token from a Claude Pro/Max/Team/Enterprise subscription and set it as `CLAUDE_CODE_OAUTH_TOKEN`, or set `ANTHROPIC_API_KEY` instead; JobOps spawns headless `claude -p ...` with `--permission-mode plan` and no JobOps API key field). **Resume import** uses the CLI with extracted text, same as `gemini_cli`: DOCX is parsed locally; PDF uses local text extraction then JSON extraction via the CLI.
   - `ollama`: locally installed Ollama models
+  - `orcarouter`: available models from the OrcaRouter gateway
+  - `api_route`: model IDs available to your key from `https://global.api-route.com/v1/models`, excluding known image, video, embedding, and audio model families
 - `openrouter`, `lmstudio`, and `openai_compatible` stay manual-entry because JobOps cannot safely infer the exact model catalog from those providers
+- For LiteLLM, JobOps uses `http://localhost:4000` by default. Point the base URL at your proxy (a trailing `/v1` is accepted) and, if the proxy enforces auth, enter a virtual key; one key then reaches every provider the proxy routes to, with its budgets and fallbacks applied.
 - For GLM, JobOps uses `https://api.z.ai/api/paas/v4` by default. Override the base URL only when using another Z.AI-compatible endpoint such as a coding-plan endpoint.
+- For [API Route](https://www.api-route.com/), create a key in [API Keys](https://www.api-route.com/api-keys), select API Route, and choose a chat model visible to that key. The endpoint is preset. Use exact IDs without adding an upstream-provider prefix. For environment setup, set `LLM_PROVIDER=api_route`, `API_ROUTE_API_KEY` (or `LLM_API_KEY`), and `MODEL` to the chosen ID. See the [API documentation](https://github.com/DennyHo0917/api-route/blob/main/API.md). JobOps sends the same task prompts and necessary profile/job fields as for its other hosted providers; keys remain in the existing secret storage. Screenshot attachments are not enabled by this integration.
 - Changing the provider clears stale model overrides in the form, so inherited fields follow the new provider default unless you explicitly choose a new override
 - The preview under each field and the **Resolved config** block reflect the model currently selected in the form, even before you save
 
@@ -80,6 +100,8 @@ Settings gives you runtime overrides for the key parts of discovery, scoring, ta
 - Toggle visa sponsor badge visibility in job lists/details
 - Toggle `Render Markdown in job descriptions` to control whether expanded job descriptions show formatted headings, lists, bold text, and code blocks
 - Default: Markdown rendering is enabled
+- Toggle `Auto-tailor manually imported jobs` to control whether jobs created through Manual Import immediately run tailoring + suitability scoring + PDF generation, or land in Discovered so you can tailor them later
+- Default: Auto-tailor on import is enabled. The per-import "Tailor automatically after import" checkbox in the Manual Import review step defaults to this setting and can override it for a single import
 
 ### Writing Style & Language
 
@@ -100,9 +122,11 @@ Settings gives you runtime overrides for the key parts of discovery, scoring, ta
 - Choose how AI output language is resolved:
   - `Manual`: always use the language you select, such as English, German, French, or Spanish
   - `Match Resume`: detect the dominant language from your resume/profile content and use that language for generated output
-- If language detection is unclear or there is not enough resume/profile text, JobOps falls back to English
+  - `Match job description`: detect the dominant supported language from each job description and use it for job-specific output
+- Automatic language detection currently supports English, German, French, and Spanish. If detection is unclear or the text is not in a supported language, JobOps falls back to English.
 - Resume tailoring keeps the exact source wording for ATS-sensitive resume headlines and job titles, even when the rest of the tailored content is generated in the selected language
 - When using the local LaTeX PDF renderer, fixed resume section titles follow the resolved output language
+- Downloaded resume filenames are ASCII-transliterated using the resolved language. For German, umlauts use `ä -> ae`, `ö -> oe`, `ü -> ue`, and `ß -> ss`.
 - Summary max words: optional cap on AI-generated summary length (empty = no limit)
 - Max keywords per skill: optional cap on keywords per skill category in tailoring (empty = no limit)
 - These numeric limits override any similar constraints written in the Constraints text field
@@ -119,6 +143,7 @@ Use these steps when you want Ghostwriter and resume tailoring to stay in a spec
 4. Under the language control, choose one of these modes:
    - **Manual**: pick the output language directly.
    - **Match Resume**: let JobOps infer the language from your resume/profile text.
+   - **Match job description**: let JobOps infer the language from each job description.
 5. If you chose **Manual**, select the language you want the AI to use.
 6. Review the rest of the writing defaults such as tone, formality, constraints, and do-not-use terms.
 7. Click **Save Changes**.
@@ -128,7 +153,8 @@ Defaults and constraints:
 
 - `Manual` is best when you always want output in one language regardless of the resume source text.
 - `Match Resume` is best when your base resume is already written in the language you want to preserve.
-- If JobOps cannot determine a reliable resume/profile language, it safely uses English.
+- `Match job description` is best when you want each application to follow the job description's language.
+- If JobOps cannot determine a reliable supported language, it safely uses English.
 - The generated resume content follows the resolved language, but ATS-sensitive headline and job-title wording stays exact so matching and parsing remain safer.
 - The local LaTeX PDF renderer uses the resolved language for fixed section headings such as Summary, Experience, Education, Projects, and Technical Skills.
 
@@ -140,6 +166,8 @@ Defaults and constraints:
   - Job scoring prompt
 - Each editor starts from the current effective template, not a blank override
 - Supported placeholders are shown inline for each template
+- Job scoring always appends minified normalized source-job JSON, including `null` values, plus the required output contract
+- The same scoring call may propose evidence-backed corrections to existing job facts. JobOps only accepts whitelisted, schema-valid values supported by an excerpt from the listing; these mandatory safety instructions remain appended even when you customize the scoring template
 - Use **Reset** to restore a single template, or **Reset all prompts** to restore all three
 - Template editing is intentionally advanced:
   - removing key instructions can degrade output quality
@@ -168,15 +196,22 @@ Defaults and constraints:
 - When Typst is selected, choose a Typst theme:
   - Classic
   - Compact
+- Choose the paper size for generated PDFs:
+  - Renderer default: RxResume export keeps the page format saved on the resume, LaTeX renders US Letter, and Typst renders A4
+  - A4
+  - US Letter
+  - With RxResume export, a resume saved as free-form in Reactive Resume stays a single continuous page regardless of this setting
 - JobOps uses the selected RxResume resume as the source of truth for import and project data
 - Invalid Reactive Resume credentials or other `4xx` config failures block the save and stay visible as an inline error
 - Temporary Reactive Resume downtime shows an inline warning, but the save still succeeds
-- Changing PDF-affecting settings (`pdfRenderer`, `typstTheme`, `rxresumeBaseResumeId`, RxResume URL/key) auto-queues regeneration for ready jobs that currently use system-generated PDFs
+- Changing PDF-affecting settings (`pdfRenderer`, `typstTheme`, `pdfPaperSize`, `rxresumeBaseResumeId`, RxResume URL/key, or resume project policy) auto-queues regeneration for ready jobs that currently use system-generated PDFs
 - Select a template/base resume
 - Configure project selection behavior:
-  - Max projects
-  - Must-include projects
-  - AI-selectable projects
+  - Target project count
+  - **Must include**: always available to AI and always included in tailored resumes
+  - **AI can select**: available to AI and to per-job automatic/manual selection
+  - **Don't include**: excluded from AI prompts and tailored resumes
+- The target cannot be lower than the Must-include count. Automatic selection fills available slots; manual selection may use fewer but cannot exceed the target.
 - JobOps briefly caches successful Reactive Resume resume data to reduce repeated API calls across settings, profile, and PDF flows
 
 ### Tracer Links
@@ -205,6 +240,10 @@ Readiness requires:
 - Each created user gets a separate private workspace. Jobs, settings, resume data, integrations, PDFs, pipeline runs, chat, analytics, and post-application data are scoped to that user's workspace.
 - `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` are only used as legacy bootstrap credentials during migration. New sign-ins use database users.
 
+**Connected accounts** lists the identity providers linked to your own account, with the email the provider reported and the date it was connected. **Connect** starts the provider's consent flow and adds the identity to your account; **Unlink** removes it after a confirmation. The block is hidden when no provider is configured and nothing is linked. Every user manages their own connections, and admins cannot unlink another user's identity. See [Single Sign-On Setup](/docs/next/getting-started/sso-setup) for the server-side configuration.
+
+**Account password** sets or changes the password of the account you are signed in as. Accounts that already have a password must supply the current one; accounts created through single sign-on have none and can set one directly. Keeping a password is what lets you sign in when an identity provider is unavailable, so JobOps refuses to unlink the last connected account of a password-less user.
+
 ### Backup
 
 ![Backup settings section](/img/features/settings-backup-section.png)
@@ -223,7 +262,8 @@ Readiness requires:
 - Set penalty amount
 - Optional auto-skip threshold for low-score jobs
 - Block jobs from companies that match configured keyword tokens
-- Add custom scoring instructions to tell the AI what to weigh more or less
+
+Per-search ranking preferences live in **Find jobs**. Add them to the search description, then review or edit them in **Configure your search** before starting.
 
 ### Danger Zone
 
@@ -231,7 +271,8 @@ Readiness requires:
 
 - Clear jobs by selected statuses
 - Clear jobs below a score threshold
-- Clear the full database
+- In hosted mode, job-clearing actions affect only the signed-in user's jobs
+- Clear the full database as a system admin; this affects every workspace
 
 ## API examples
 
@@ -343,3 +384,4 @@ curl -X POST "http://localhost:3001/api/backups"
 - [Orchestrator](/docs/next/features/orchestrator)
 - [Ghostwriter](/docs/next/features/ghostwriter)
 - [Self-Hosting](/docs/next/getting-started/self-hosting)
+- [Single Sign-On Setup](/docs/next/getting-started/sso-setup)

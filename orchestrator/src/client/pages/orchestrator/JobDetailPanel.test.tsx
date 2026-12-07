@@ -1,7 +1,8 @@
 import * as api from "@client/api";
+import * as privatePdf from "@client/lib/private-pdf";
 import { renderWithQueryClient } from "@client/test/renderWithQueryClient";
-import { createJob } from "@shared/testing/factories.js";
-import type { Job } from "@shared/types.js";
+import { createAppSettings, createJob } from "@shared/testing/factories.js";
+import type { AppSettings, Job } from "@shared/types.js";
 import {
   act,
   fireEvent,
@@ -10,14 +11,25 @@ import {
   within,
 } from "@testing-library/react";
 import type React from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { JobDetailPanel } from "./JobDetailPanel";
 
+const LocationWatcher = () => {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname}</div>;
+};
+
 const render = (ui: Parameters<typeof renderWithQueryClient>[0]) =>
-  renderWithQueryClient(ui);
+  renderWithQueryClient(
+    <MemoryRouter>
+      <LocationWatcher />
+      {ui}
+    </MemoryRouter>,
+  );
 
 const mockSettings = {
-  settings: null,
+  settings: null as AppSettings | null,
   error: null,
   isLoading: false,
   showSponsorInfo: true,
@@ -57,16 +69,16 @@ vi.mock("@/components/ui/dropdown-menu", () => {
   };
 });
 
-vi.mock("react-router-dom", () => ({
-  useNavigate: () => vi.fn(),
-}));
-
 vi.mock("@client/components", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@client/components")>();
   return {
     ...actual,
-    JobHeader: ({ jobCTA }: { jobCTA?: React.ReactNode }) => (
-      <div data-testid="job-header">{jobCTA}</div>
+    JobHeader: ({ job, jobCTA }: { job: Job; jobCTA?: React.ReactNode }) => (
+      <div data-testid="job-header">
+        <span>{job.title}</span>
+        <span>{job.employer}</span>
+        {jobCTA}
+      </div>
     ),
     JobBriefPane: () => <div data-testid="job-brief-pane" />,
     TailoredSummary: () => <div data-testid="tailored-summary" />,
@@ -141,6 +153,11 @@ vi.mock("@client/api", () => ({
   getResumeProjectsCatalog: vi.fn().mockResolvedValue([]),
 }));
 
+vi.mock("@client/lib/private-pdf", () => ({
+  downloadJobPdf: vi.fn().mockResolvedValue(undefined),
+  openJobPdf: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("sonner", () => ({
   toast: {
     success: vi.fn(),
@@ -149,10 +166,26 @@ vi.mock("sonner", () => ({
   },
 }));
 
-const renderJobDetailPanel = async (
-  props: React.ComponentProps<typeof JobDetailPanel>,
-) => {
-  const rendered = render(<JobDetailPanel {...props} />);
+type JobDetailPanelTestProps = Omit<
+  React.ComponentProps<typeof JobDetailPanel>,
+  "selectedJobListItem" | "selectedJobLoadState" | "onRetrySelectedJob"
+> &
+  Partial<
+    Pick<
+      React.ComponentProps<typeof JobDetailPanel>,
+      "selectedJobListItem" | "selectedJobLoadState" | "onRetrySelectedJob"
+    >
+  >;
+
+const renderJobDetailPanel = async (props: JobDetailPanelTestProps) => {
+  const rendered = render(
+    <JobDetailPanel
+      selectedJobListItem={props.selectedJob}
+      selectedJobLoadState="idle"
+      onRetrySelectedJob={vi.fn()}
+      {...props}
+    />,
+  );
   await act(async () => {
     await Promise.resolve();
   });
@@ -164,7 +197,73 @@ const getApplyPanel = () => screen.getByRole("tabpanel", { name: /apply/i });
 describe("JobDetailPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSettings.settings = null;
     mockSettings.renderMarkdownInJobDescriptions = true;
+    vi.mocked(api.getProfile).mockResolvedValue({});
+    vi.mocked(api.getResumeProjectsCatalog).mockResolvedValue([]);
+  });
+
+  it("shows the selected job summary and safe links while full details load", async () => {
+    const summary = createJob({
+      id: "job-2",
+      title: "Platform Engineer",
+      employer: "Example Ltd",
+      status: "discovered",
+      applicationLink: "https://example.com/apply/job-2",
+    });
+
+    await renderJobDetailPanel({
+      activeTab: "discovered",
+      activeJobs: [summary],
+      selectedJob: null,
+      selectedJobListItem: summary,
+      selectedJobLoadState: "loading",
+      onSelectJobId: vi.fn(),
+      onJobUpdated: vi.fn().mockResolvedValue(undefined),
+    });
+
+    expect(screen.getByText("Platform Engineer")).toBeInTheDocument();
+    expect(screen.getByText("Example Ltd")).toBeInTheDocument();
+    expect(screen.getByTestId("job-detail-skeleton")).toBeInTheDocument();
+    expect(screen.getByText("Loading full job details…")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /open job listing/i }),
+    ).toHaveAttribute("href", "https://example.com/apply/job-2");
+    expect(screen.getByRole("tab", { name: /brief/i })).toBeDisabled();
+    expect(screen.queryByText("Start Tailoring")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /more actions/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the summary and offers retry when detail loading fails", async () => {
+    const onRetrySelectedJob = vi.fn();
+    const summary = createJob({
+      id: "job-2",
+      title: "Platform Engineer",
+      employer: "Example Ltd",
+      status: "discovered",
+    });
+
+    await renderJobDetailPanel({
+      activeTab: "discovered",
+      activeJobs: [summary],
+      selectedJob: null,
+      selectedJobListItem: summary,
+      selectedJobLoadState: "error",
+      onSelectJobId: vi.fn(),
+      onJobUpdated: vi.fn().mockResolvedValue(undefined),
+      onRetrySelectedJob,
+    });
+
+    expect(screen.getByText("Platform Engineer")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't load job details",
+    );
+    expect(screen.queryByTestId("job-detail-skeleton")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetrySelectedJob).toHaveBeenCalledTimes(1);
   });
 
   it("renders discovered jobs in the unified inspector", async () => {
@@ -184,6 +283,48 @@ describe("JobDetailPanel", () => {
         "Base description extracted from the job listing, editable if something looks off. Used by the Ghostwriter and for fit assessment.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("counts must-include projects in the application kit", async () => {
+    const projectIds = ["mumtaz-urdu", "jobops", "indus-marine"];
+    const appSettings = createAppSettings();
+    appSettings.resumeProjects.value = {
+      maxProjects: 3,
+      lockedProjectIds: projectIds,
+      aiSelectableProjectIds: [],
+    };
+    mockSettings.settings = appSettings;
+    vi.mocked(api.getResumeProjectsCatalog).mockResolvedValue(
+      projectIds.map((id) => ({
+        id,
+        name: id,
+        description: "",
+        date: "",
+        isVisibleInBase: true,
+      })),
+    );
+    const job = createJob({
+      status: "ready",
+      selectedProjectIds: "",
+    });
+
+    await renderJobDetailPanel({
+      activeTab: "ready",
+      activeJobs: [job],
+      selectedJob: job,
+      onSelectJobId: vi.fn(),
+      onJobUpdated: vi.fn().mockResolvedValue(undefined),
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /apply/i }));
+
+    const applyPanel = getApplyPanel();
+    expect(
+      await within(applyPanel).findByText("3 included"),
+    ).toBeInTheDocument();
+    for (const projectId of projectIds) {
+      expect(within(applyPanel).getByText(projectId)).toBeInTheDocument();
+    }
   });
 
   it("shows stale PDF copy and old-PDF actions in the application kit", async () => {
@@ -250,6 +391,49 @@ describe("JobDetailPanel", () => {
 
     expect(openListing).not.toHaveClass("bg-emerald-600");
     expect(markApplied).toHaveClass("bg-emerald-600");
+  });
+
+  it("downloads PDFs with language-aware German transliteration", async () => {
+    mockSettings.settings = createAppSettings({
+      chatStyleLanguageMode: {
+        value: "manual",
+        default: "manual",
+        override: null,
+      },
+      chatStyleManualLanguage: {
+        value: "german",
+        default: "english",
+        override: null,
+      },
+    });
+    vi.mocked(api.getProfile).mockResolvedValue({
+      basics: {
+        name: "Müller",
+      },
+    });
+    const job = createJob({
+      id: "job-1",
+      employer: "Büro Straße",
+      pdfPath: "data/pdfs/job-1.pdf",
+      status: "ready",
+    });
+
+    await renderJobDetailPanel({
+      activeTab: "ready",
+      activeJobs: [job],
+      selectedJob: job,
+      onSelectJobId: vi.fn(),
+      onJobUpdated: vi.fn().mockResolvedValue(undefined),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /download pdf/i }));
+
+    await waitFor(() =>
+      expect(privatePdf.downloadJobPdf).toHaveBeenCalledWith(
+        "job-1",
+        "Mueller_Buero_Strasse.pdf",
+      ),
+    );
   });
 
   it("disables application-kit PDF actions while regeneration is active", async () => {
@@ -451,9 +635,8 @@ describe("JobDetailPanel", () => {
     expect(onJobUpdated).toHaveBeenCalled();
   });
 
-  it("moves an applied job to in progress from the action button", async () => {
+  it("navigates to the In Progress board from an applied job's action button", async () => {
     const onJobUpdated = vi.fn().mockResolvedValue(undefined);
-    vi.mocked(api.updateJob).mockResolvedValue(undefined as any);
 
     await renderJobDetailPanel({
       activeTab: "all",
@@ -464,15 +647,16 @@ describe("JobDetailPanel", () => {
     });
 
     fireEvent.click(
-      screen.getByRole("button", { name: /move to in progress/i }),
+      screen.getByRole("button", { name: /view in progress board/i }),
     );
 
     await waitFor(() =>
-      expect(api.updateJob).toHaveBeenCalledWith("job-1", {
-        status: "in_progress",
-      }),
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/applications/in-progress",
+      ),
     );
-    expect(onJobUpdated).toHaveBeenCalled();
+    expect(api.updateJob).not.toHaveBeenCalled();
+    expect(onJobUpdated).not.toHaveBeenCalled();
   });
 
   it("skips a job from the menu", async () => {

@@ -97,6 +97,12 @@ export async function updateJob(
   });
 }
 
+export async function deleteJob(id: string): Promise<void> {
+  await fetchApi<void>(`/jobs/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
 export async function getJobNotes(id: string): Promise<JobNote[]> {
   return fetchApi<JobNote[]>(withQuery(`/jobs/${id}/notes`, { t: Date.now() }));
 }
@@ -308,7 +314,7 @@ export async function summarizeJob(
   id: string,
   options?: {
     force?: boolean;
-    fields?: Array<"summary" | "headline" | "skills">;
+    fields?: Array<"summary" | "headline" | "skills" | "projects">;
   },
 ): Promise<Job> {
   const params = new URLSearchParams();

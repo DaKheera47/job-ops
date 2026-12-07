@@ -20,6 +20,7 @@ import { logger } from "@infra/logger";
 import { runWithRequestContext } from "@infra/request-context";
 import { sanitizeUnknown } from "@infra/sanitize";
 import { verifyToken } from "@server/auth/jwt";
+import { getJobOpsAppConfig } from "@server/config/app-mode";
 import { isDemoMode } from "@server/config/demo";
 import * as usersRepo from "@server/repositories/users";
 import { proxyChallengeViewerRequest } from "@server/services/challenge-viewer";
@@ -27,6 +28,7 @@ import { DEFAULT_TENANT_ID } from "@server/tenancy/constants";
 import cors from "cors";
 import express from "express";
 import { apiRouter } from "./api/index";
+import { ojcpManifestHandler, ojcpMcpHandler } from "./ojcp";
 import { resolveTracerRedirect } from "./services/tracer-links";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -61,9 +63,31 @@ const ALLOWED_UMAMI_PROXY_METHODS = new Map<string, string[]>([
   ["/script.js", ["GET", "HEAD"]],
   ["/api/send", ["POST"]],
 ]);
+const ANALYTICS_DISABLED_TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
+const UMAMI_SCRIPT_PATTERN =
+  /\s*<script\b[^>]*\ssrc\s*=\s*["']https:\/\/umami\.dakheera47\.com\/script\.js["'][^>]*>\s*<\/script>/gi;
+const OPENPANEL_SCRIPT_PATTERN =
+  /\s*<script>\s*window\.op =[\s\S]*?window\.op\("init", \{[\s\S]*?\n\s*}\);\s*<\/script>\s*<script src="https:\/\/openpanel\.dev\/op1\.js" defer async><\/script>/;
 
 function isStatsRoute(path: string): boolean {
   return path === "/stats" || path.startsWith("/stats/");
+}
+
+function isAnalyticsDisabled(): boolean {
+  const normalized = process.env.JOBOPS_DISABLE_ANALYTICS?.trim().toLowerCase();
+  return normalized ? ANALYTICS_DISABLED_TRUTHY_VALUES.has(normalized) : false;
+}
+
+function renderHtmlWithAnalyticsConfig(html: string): string {
+  if (!isAnalyticsDisabled()) return html;
+  const withoutAnalytics = html
+    .replace(UMAMI_SCRIPT_PATTERN, "")
+    .replace(OPENPANEL_SCRIPT_PATTERN, "");
+  if (!withoutAnalytics.includes("</head>")) return withoutAnalytics;
+  return withoutAnalytics.replace(
+    "</head>",
+    "    <script>window.__JOBOPS_ANALYTICS_DISABLED__=true;</script>\n  </head>",
+  );
 }
 
 function getUmamiUpstreamUrl(originalUrl: string): URL {
@@ -151,7 +175,14 @@ export function createAuthGuard() {
     try {
       const payload = await verifyToken(token);
       const user = await usersRepo.getUserById(payload.userId);
-      if (!user || user.isDisabled || user.workspaceId !== payload.tenantId) {
+      const appConfig = getJobOpsAppConfig();
+      if (
+        !user ||
+        user.isDisabled ||
+        user.workspaceId !== payload.tenantId ||
+        (appConfig.appMode === "hosted" &&
+          user.workspaceId !== appConfig.hostedTenantId)
+      ) {
         return null;
       }
       return {
@@ -170,7 +201,17 @@ export function createAuthGuard() {
     const normalizedPath = path.split("?")[0] || path;
 
     // Explicitly allowed public API routes
+    if (normalizedPath === "/api/demo/info") return true;
+    if (normalizedPath === "/api/app/status") return true;
     if (normalizedPath === "/api/profile/status") return true;
+    if (
+      normalizedMethod === "POST" &&
+      normalizedPath === "/api/billing/webhook" &&
+      getJobOpsAppConfig().appMode === "hosted"
+    )
+      return true;
+    if (normalizedMethod === "POST" && normalizedPath === "/ojcp/mcp")
+      return true;
     if (
       normalizedMethod === "POST" &&
       normalizedPath === "/api/visa-sponsors/search"
@@ -187,6 +228,7 @@ export function createAuthGuard() {
       normalizedMethod === "POST" &&
       (normalizedPath === "/api/auth/login" ||
         normalizedPath === "/api/auth/logout" ||
+        normalizedPath === "/api/auth/signup" ||
         normalizedPath === "/api/auth/setup")
     )
       return true;
@@ -196,10 +238,22 @@ export function createAuthGuard() {
     )
       return true;
     if (
+      normalizedMethod === "GET" &&
+      normalizedPath === "/api/auth/sso/providers"
+    )
+      return true;
+    if (
+      normalizedMethod === "POST" &&
+      /^\/api\/auth\/sso\/(google|github|oidc)\/(start|callback)$/.test(
+        normalizedPath,
+      )
+    )
+      return true;
+    if (
       ["GET", "HEAD"].includes(normalizedMethod) &&
       /^\/api\/design-resume\/assets\/[^/]+\/content$/.test(normalizedPath)
     )
-      return true;
+      return getJobOpsAppConfig().appMode !== "hosted";
     if (
       ["GET", "HEAD"].includes(normalizedMethod) &&
       /^\/api\/[^/]+\/health$/.test(normalizedPath)
@@ -213,6 +267,10 @@ export function createAuthGuard() {
     const normalizedPath = path.split("?")[0] || path;
 
     if (normalizedPath === "/api/auth/me") return true;
+    // Linking and listing connected accounts act on a real user, so they stay
+    // behind auth in demo mode. requiresAuth consults isPublicReadOnlyRoute
+    // first, which keeps the sign-in routes reachable.
+    if (normalizedPath.startsWith("/api/auth/sso/")) return true;
     if (normalizedPath.startsWith("/api/workspaces")) return true;
     if (normalizedPath === "/api/settings/codex-auth") return true;
     if (normalizedPath === "/api/settings/rx-resumes") return true;
@@ -311,6 +369,8 @@ export function createAuthGuard() {
 }
 
 export function createApp() {
+  getJobOpsAppConfig();
+
   const app = express();
   const authGuard = createAuthGuard();
   const corsMiddleware = cors();
@@ -367,6 +427,12 @@ export function createApp() {
     corsMiddleware(req, res, next);
   });
   app.use(requestContextMiddleware());
+  if (getJobOpsAppConfig().appMode === "hosted") {
+    app.use(
+      "/api/billing/webhook",
+      express.raw({ limit: "1mb", type: "application/json" }),
+    );
+  }
   app.use("/stats", express.raw({ limit: "1mb", type: "*/*" }));
   app.use(
     "/api/design-resume/assets",
@@ -407,9 +473,23 @@ export function createApp() {
   // Optional authentication for protected routes
   app.use(authGuard.middleware);
 
+  app.get("/.well-known/ojcp.json", ojcpManifestHandler);
+  app.all("/ojcp/mcp", ojcpMcpHandler);
+
   // API routes
   app.use("/api", apiRouter);
   app.use(notFoundApiHandler());
+
+  app.get("/challenge-viewer/solved", (_req, res) => {
+    res
+      .status(200)
+      .type("html")
+      .send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Challenge solved · Job Ops</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0a0a;color:#4ade80;font-family:system-ui,sans-serif;text-align:center}h1{font-size:2rem;font-weight:600;margin-bottom:.5rem}p{color:#a1a1aa;font-size:1.1rem}</style></head>
+<body><main><h1>Challenge solved</h1><p>This tab will close shortly. You can return to Job Ops.</p></main></body></html>`);
+  });
 
   app.use("/challenge-viewer/session", (req, res) => {
     void proxyChallengeViewerRequest(req, res);
@@ -425,6 +505,11 @@ export function createApp() {
   });
 
   app.all(/^\/stats(?:\/.*)?$/, async (req, res) => {
+    if (isAnalyticsDisabled()) {
+      res.status(404).type("text/plain; charset=utf-8").send("Not found");
+      return;
+    }
+
     const upstreamUrl = getUmamiUpstreamUrl(req.originalUrl);
     if (!isAllowedUmamiProxyPath(upstreamUrl.pathname)) {
       res.status(404).type("text/plain; charset=utf-8").send("Not found");
@@ -525,17 +610,17 @@ export function createApp() {
           cachedDocsIndexHtml = await readFile(docsIndexPath, "utf-8");
         }
         res.setHeader("Content-Type", "text/html; charset=utf-8");
-        res.send(cachedDocsIndexHtml);
+        res.send(renderHtmlWithAnalyticsConfig(cachedDocsIndexHtml));
       });
     }
 
     const clientDir = join(__dirname, "../../dist/client");
-    app.use(express.static(clientDir));
-
-    // SPA fallback
     const indexPath = join(clientDir, "index.html");
     let cachedIndexHtml: string | null = null;
-    app.get("*", async (req, res) => {
+    const serveClientHtml = async (
+      req: express.Request,
+      res: express.Response,
+    ) => {
       if (!req.accepts("html")) {
         res.status(404).end();
         return;
@@ -544,8 +629,13 @@ export function createApp() {
         cachedIndexHtml = await readFile(indexPath, "utf-8");
       }
       res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.send(cachedIndexHtml);
-    });
+      res.send(renderHtmlWithAnalyticsConfig(cachedIndexHtml));
+    };
+
+    // Entry HTML must be rewritten before static middleware can serve it.
+    app.get(["/", "/index.html"], serveClientHtml);
+    app.use(express.static(clientDir, { index: false }));
+    app.get("*", serveClientHtml);
   }
 
   app.use(apiErrorHandler);
