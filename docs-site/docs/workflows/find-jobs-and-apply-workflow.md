@@ -1,21 +1,23 @@
 ---
 id: find-jobs-and-apply-workflow
 title: Find Jobs and Apply Workflow
-description: Recommended end-to-end pre-application workflow from pipeline run to marking jobs as applied.
+description: Recommended end-to-end pre-application workflow from running a job search to marking jobs as applied.
 sidebar_position: 1
 ---
 
-## Goal
+## What it is
 
 This guide documents the main intended pre-application workflow in JobOps.
 
-If you follow this order, you get the strongest results from discovery, scoring, tailoring, and tracking.
+## Why it exists
 
-## Recommended flow (in order)
+Following this order keeps discovery, review, tailoring, and application tracking connected.
 
-### 1) Run a pipeline first
+## How to use it
 
-From the **Jobs** page, use the top-right pipeline/run control.
+### 1) Run a search first
+
+From the **Jobs** page, select **Find jobs**. If you already have a job link, description, or PDF, use **Add a job** instead.
 
 What this does:
 
@@ -27,13 +29,16 @@ Important:
 
 - Some scrapers are slower and can take significant time.
 - Larger scrape ranges and more sources increase run duration.
-- If you are returning after a few days, run the pipeline again before reviewing jobs. Existing results are not auto-refreshed, so older discovered jobs may be stale or expired.
+- If you are returning after a few days, run the search again before reviewing jobs. Existing results are not auto-refreshed, so older discovered jobs may be stale or expired.
 
-### 2) Configure pipeline advanced settings
+### 2) Configure search settings
 
-In pipeline advanced settings, configure:
+Describe what you want and select **Build my search** for AI assistance, or select **Enter search details instead** to fill the same criteria yourself. AI does not start discovery.
+
+In **Configure your search**, review or edit:
 
 - how many jobs to discover (approximate target)
+- ranking preferences for scoring this search
 - minimum score threshold for tailoring
 - how many jobs should be tailored/generated
 
@@ -48,6 +53,11 @@ For each discovered job:
 - review the suitability score
 - read the AI fit justification in **Fit Assessment**
 - decide whether the opportunity is worth advancing
+
+Posting-age labels use your browser's local calendar dates. A date-only source value
+such as `2026-05-25` stays on May 25 for the age label, tooltip, and posting-date
+sort. Day counts remain consistent across daylight-saving clock changes. Jobs
+are marked fresh through day 4, aging from day 5 through day 14, and old from day 15.
 
 ### 4) Work from `Ready` for applications
 
@@ -84,7 +94,9 @@ Once a job is marked `applied`, it becomes part of:
 - pipeline outcome analytics on [Overview](../features/overview)
 - optional post-application workflows (inbox/review routing)
 
-## Practical tips
+## Common problems
+
+If discovery is slow, start with fewer sources or a smaller run budget. If results look stale, run a fresh search before applying.
 
 - Start with conservative run sizes while tuning sources.
 - Re-run the pipeline after time away when you want fresh listings.

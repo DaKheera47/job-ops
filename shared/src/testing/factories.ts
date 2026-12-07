@@ -169,12 +169,11 @@ export const createAppSettings = (
     default: "classic",
     override: null,
   },
-  typstBodyFont: { value: "", default: "", override: null },
-  typstHeadingFont: { value: "", default: "", override: null },
-  typstPrimaryColor: { value: "", default: "", override: null },
-  typstTextColor: { value: "", default: "", override: null },
-  typstBackgroundColor: { value: "", default: "", override: null },
-  typstSecondaryBackgroundColor: { value: "", default: "", override: null },
+  pdfPaperSize: {
+    value: "auto",
+    default: "auto",
+    override: null,
+  },
   rxresumeBaseResumeId: null,
   ukvisajobsMaxJobs: { value: 50, default: 50, override: null },
   adzunaMaxJobsPerTerm: { value: 50, default: 50, override: null },
@@ -191,6 +190,26 @@ export const createAppSettings = (
   workplaceTypes: {
     value: ["remote", "hybrid", "onsite"],
     default: ["remote", "hybrid", "onsite"],
+    override: null,
+  },
+  onboardingProfileCompleted: {
+    value: false,
+    default: false,
+    override: null,
+  },
+  onboardingLlmCompleted: {
+    value: false,
+    default: false,
+    override: null,
+  },
+  onboardingResumeConfirmedSource: {
+    value: "",
+    default: "",
+    override: null,
+  },
+  onboardingLegacyMigrationPending: {
+    value: false,
+    default: false,
     override: null,
   },
   blockedCompanyKeywords: {
@@ -228,6 +247,14 @@ export const createAppSettings = (
     default: "",
     override: null,
   },
+  locationSearchMode: {
+    value: "radius",
+    default: "radius",
+    override: null,
+  },
+  locationLatitude: { value: null, default: null, override: null },
+  locationLongitude: { value: null, default: null, override: null },
+  locationRadiusMiles: { value: 50, default: 50, override: null },
   locationSearchScope: {
     value: "selected_only",
     default: "selected_only",
@@ -246,6 +273,11 @@ export const createAppSettings = (
   },
   showSponsorInfo: { value: true, default: true, override: null },
   renderMarkdownInJobDescriptions: {
+    value: true,
+    default: true,
+    override: null,
+  },
+  autoTailorOnManualImport: {
     value: true,
     default: true,
     override: null,
@@ -286,5 +318,91 @@ export const createAppSettings = (
   penalizeMissingSalary: { value: false, default: false, override: null },
   missingSalaryPenalty: { value: 10, default: 10, override: null },
   autoSkipScoreThreshold: { value: null, default: null, override: null },
+  typstBodyFont: { value: "", default: "", override: null },
+  typstHeadingFont: { value: "", default: "", override: null },
+  typstPrimaryColor: { value: "", default: "", override: null },
+  typstTextColor: { value: "", default: "", override: null },
+  typstBackgroundColor: { value: "", default: "", override: null },
+  typstSecondaryBackgroundColor: { value: "", default: "", override: null },
+  investigatorSourceProviders: {
+    value: ["linked_jobs", "company_site", "web_search"],
+    default: ["linked_jobs", "company_site", "web_search"],
+    override: null,
+  },
+  investigatorPeopleProviders: {
+    value: ["source_text"],
+    default: ["source_text"],
+    override: null,
+  },
+  investigatorSalaryProviders: {
+    value: ["job_metadata", "source_text"],
+    default: ["job_metadata", "source_text"],
+    override: null,
+  },
+  investigatorBingSearchApiKey: {
+    value: null,
+    default: null,
+    override: null,
+  },
+  investigatorBingSearchEndpoint: {
+    value: "https://api.bing.microsoft.com/v7.0/search",
+    default: "https://api.bing.microsoft.com/v7.0/search",
+    override: null,
+  },
+  investigatorBingSearchMarket: {
+    value: "en-US",
+    default: "en-US",
+    override: null,
+  },
+  investigatorBingSearchResultLimit: {
+    value: 8,
+    default: 8,
+    override: null,
+  },
+  investigatorSummarySystemPromptTemplate: {
+    value:
+      'You are an expert business intelligence analyst. Return a JSON object with exactly three keys: "summary" (detailed markdown analysis), "facts" (string array of verifiable claims extracted from the sources), "hypotheses" (string array of plausible inferences not directly stated in the sources).',
+    default:
+      'You are an expert business intelligence analyst. Return a JSON object with exactly three keys: "summary" (detailed markdown analysis), "facts" (string array of verifiable claims extracted from the sources), "hypotheses" (string array of plausible inferences not directly stated in the sources).',
+    override: null,
+  },
+  investigatorSummarySourceLimit: {
+    value: 10,
+    default: 10,
+    override: null,
+  },
+  investigatorSummaryExcerptMaxChars: {
+    value: 500,
+    default: 500,
+    override: null,
+  },
+  webSearchProviders: {
+    value: ["bing"],
+    default: ["bing"],
+    override: null,
+  },
+  webSearchResultLimit: {
+    value: 8,
+    default: 8,
+    override: null,
+  },
+  webSearchMarket: {
+    value: "en-US",
+    default: "en-US",
+    override: null,
+  },
+  webSearchBingEndpoint: {
+    value: "https://api.bing.microsoft.com/v7.0/search",
+    default: "https://api.bing.microsoft.com/v7.0/search",
+    override: null,
+  },
+  webSearchSearxngBaseUrl: {
+    value: "",
+    default: "",
+    override: null,
+  },
+  webSearchBingApiKeyHint: null,
+  webSearchSearxngApiKeyHint: null,
+  webSearchBraveApiKeyHint: null,
   ...overrides,
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  LOCATION_INPUT_MODE_VALUES,
   LOCATION_MATCH_STRICTNESS_VALUES,
   LOCATION_SEARCH_SCOPE_VALUES,
 } from "./location-preferences";
@@ -14,11 +15,15 @@ import {
   type LlmProviderId,
   type LlmPurposeApiKeys,
   type LlmPurposeOverrides,
+  PDF_PAPER_SIZE_VALUES,
   PDF_RENDERER_VALUES,
+  type PdfPaperSize,
   type PdfRenderer,
   type ResumeProjectsSettings,
   TYPST_THEME_VALUES,
   type TypstTheme,
+  WEB_SEARCH_PROVIDER_VALUES,
+  type WebSearchProviderId,
 } from "./types/settings";
 
 function parseNonEmptyStringOrNull(raw: string | undefined): string | null {
@@ -31,6 +36,12 @@ function parseIntOrNull(raw: string | undefined): number | null {
   if (!raw) return null;
   const parsed = parseInt(raw, 10);
   return Number.isNaN(parsed) ? null : parsed;
+}
+
+function parseNumberOrNull(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function parseJsonArrayOrNull(raw: string | undefined): string[] | null {
@@ -71,13 +82,45 @@ function normalizeLlmProviderOrNull(raw: string | undefined): string | null {
   if (raw === undefined) return null;
   const normalized = raw.trim().toLowerCase().replace(/[-.]/g, "_");
   const mapped = mapGlmProviderAlias(normalized);
+  if (mapped === "claude") return "anthropic";
   return mapped || null;
 }
 
 export const DEFAULT_GEMINI_MODEL = "google/gemini-3-flash-preview";
+export const DEFAULT_ATLAS_CLOUD_MODEL = "deepseek-ai/deepseek-v3.2";
+export const DEFAULT_API_ROUTE_MODEL = "gpt-6.1-sol";
 export const DEFAULT_OPENAI_MODEL = "gpt-5.4-mini";
+export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6";
 export const DEFAULT_GLM_MODEL = "glm-5.1";
-export const DEFAULT_CODEX_MODEL = "";
+export const DEFAULT_INVESTIGATOR_SUMMARY_SOURCE_LIMIT = 10;
+export const DEFAULT_INVESTIGATOR_SUMMARY_EXCERPT_MAX_CHARS = 500;
+export const DEFAULT_INVESTIGATOR_SUMMARY_SYSTEM_PROMPT =
+  "You are an expert business intelligence analyst. Return a JSON object with exactly " +
+  'three keys: "summary" (detailed markdown analysis), "facts" (string array of ' +
+  'verifiable claims extracted from the sources), "hypotheses" (string array of ' +
+  "plausible inferences not directly stated in the sources).";
+export const DEFAULT_INVESTIGATOR_SOURCE_PROVIDERS = [
+  "linked_jobs",
+  "company_site",
+  "web_search",
+];
+export const DEFAULT_INVESTIGATOR_PEOPLE_PROVIDERS = ["source_text"];
+export const DEFAULT_INVESTIGATOR_SALARY_PROVIDERS = [
+  "job_metadata",
+  "source_text",
+];
+export const DEFAULT_INVESTIGATOR_BING_SEARCH_ENDPOINT =
+  "https://api.bing.microsoft.com/v7.0/search";
+export const DEFAULT_INVESTIGATOR_BING_SEARCH_MARKET = "en-US";
+export const DEFAULT_INVESTIGATOR_BING_SEARCH_RESULT_LIMIT = 8;
+export const DEFAULT_WEB_SEARCH_PROVIDERS: WebSearchProviderId[] = ["bing"];
+export const DEFAULT_WEB_SEARCH_RESULT_LIMIT = 8;
+export const DEFAULT_WEB_SEARCH_MARKET = "en-US";
+export const DEFAULT_WEB_SEARCH_BING_ENDPOINT =
+  "https://api.bing.microsoft.com/v7.0/search";
+export const DEFAULT_WEB_SEARCH_SEARXNG_BASE_URL = "";
+export const DEFAULT_CODEX_MODEL = "gpt-5.4-mini";
+export const DEFAULT_CLAUDE_CLI_MODEL = "claude-sonnet-5";
 
 export function getDefaultModelForProvider(
   provider: string | null | undefined,
@@ -90,12 +133,31 @@ export function getDefaultModelForProvider(
 
   const normalizedProvider = normalizeLlmProviderOrNull(provider ?? undefined);
 
+  if (normalizedProvider === "api_route") {
+    return DEFAULT_API_ROUTE_MODEL;
+  }
+
+  if (
+    normalizedProvider === "atlascloud" ||
+    normalizedProvider === "atlas_cloud"
+  ) {
+    return DEFAULT_ATLAS_CLOUD_MODEL;
+  }
+
   if (normalizedProvider === "openai") {
     return DEFAULT_OPENAI_MODEL;
   }
 
+  if (normalizedProvider === "anthropic") {
+    return DEFAULT_ANTHROPIC_MODEL;
+  }
+
   if (normalizedProvider === "gemini" || normalizedProvider === "gemini_cli") {
     return DEFAULT_GEMINI_MODEL;
+  }
+
+  if (normalizedProvider === "claude_cli") {
+    return DEFAULT_CLAUDE_CLI_MODEL;
   }
 
   if (normalizedProvider === "glm") {
@@ -104,6 +166,12 @@ export function getDefaultModelForProvider(
 
   if (normalizedProvider === "codex") {
     return DEFAULT_CODEX_MODEL;
+  }
+
+  // Both serve whatever the operator has installed or configured, so there
+  // is no model name that is right everywhere.
+  if (normalizedProvider === "ollama" || normalizedProvider === "litellm") {
+    return "";
   }
   return DEFAULT_GEMINI_MODEL;
 }
@@ -174,6 +242,29 @@ const parseChatStyleManualLanguageOrNull = createEnumParser(
 );
 const parsePdfRendererOrNull = createEnumParser(PDF_RENDERER_VALUES);
 const parseTypstThemeOrNull = createEnumParser(TYPST_THEME_VALUES);
+function parseWebSearchProvidersOrNull(
+  raw: string | undefined,
+): WebSearchProviderId[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return null;
+
+    const allowed = new Set<string>(WEB_SEARCH_PROVIDER_VALUES);
+    const out: WebSearchProviderId[] = [];
+    const seen = new Set<string>();
+    for (const value of parsed) {
+      if (typeof value !== "string" || !allowed.has(value)) return null;
+      if (seen.has(value)) continue;
+      seen.add(value);
+      out.push(value as WebSearchProviderId);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+const parsePdfPaperSizeOrNull = createEnumParser(PDF_PAPER_SIZE_VALUES);
 
 const llmPurposeOverrideSchema = z.object({
   provider: z.preprocess(
@@ -477,6 +568,14 @@ export const settingsRegistry = {
     serialize: (value: string | null | undefined): string | null =>
       value ?? null,
   },
+  pdfPaperSize: {
+    kind: "typed" as const,
+    schema: z.enum(PDF_PAPER_SIZE_VALUES),
+    default: (): PdfPaperSize => "auto",
+    parse: parsePdfPaperSizeOrNull,
+    serialize: (value: PdfPaperSize | null | undefined): string | null =>
+      value ?? null,
+  },
   ukvisajobsMaxJobs: {
     kind: "typed" as const,
     schema: z.number().int().min(1).max(1000),
@@ -581,6 +680,35 @@ export const settingsRegistry = {
     parse: parseWorkplaceTypesOrNull,
     serialize: serializeNullableJsonArray,
   },
+  onboardingProfileCompleted: {
+    kind: "typed" as const,
+    schema: z.boolean(),
+    default: (): boolean => false,
+    parse: parseBitBoolOrNull,
+    serialize: serializeBitBool,
+  },
+  onboardingLlmCompleted: {
+    kind: "typed" as const,
+    schema: z.boolean(),
+    default: (): boolean => false,
+    parse: parseBitBoolOrNull,
+    serialize: serializeBitBool,
+  },
+  onboardingResumeConfirmedSource: {
+    kind: "typed" as const,
+    schema: z.string().trim().max(300),
+    default: (): string => "",
+    parse: parseNonEmptyStringOrNull,
+    serialize: (value: string | null | undefined): string | null =>
+      value ?? null,
+  },
+  onboardingLegacyMigrationPending: {
+    kind: "typed" as const,
+    schema: z.boolean(),
+    default: (): boolean => false,
+    parse: parseBitBoolOrNull,
+    serialize: serializeBitBool,
+  },
   blockedCompanyKeywords: {
     kind: "typed" as const,
     schema: z.array(z.string().trim().min(1).max(200)).max(200),
@@ -628,9 +756,142 @@ export const settingsRegistry = {
     serialize: (value: string | null | undefined): string | null =>
       value ?? null,
   },
+  investigatorSummarySystemPromptTemplate: {
+    kind: "typed" as const,
+    schema: z.string().trim().max(12000),
+    default: (): string => DEFAULT_INVESTIGATOR_SUMMARY_SYSTEM_PROMPT,
+    parse: parseNonEmptyStringOrNull,
+    serialize: (value: string | null | undefined): string | null =>
+      value ?? null,
+  },
+  investigatorSourceProviders: {
+    kind: "typed" as const,
+    schema: z.array(z.string().trim().min(1).max(100)).min(1),
+    default: (): string[] => DEFAULT_INVESTIGATOR_SOURCE_PROVIDERS,
+    parse: parseJsonArrayOrNull,
+    serialize: serializeNullableJsonArray,
+  },
+  investigatorPeopleProviders: {
+    kind: "typed" as const,
+    schema: z.array(z.string().trim().min(1).max(100)).min(1),
+    default: (): string[] => DEFAULT_INVESTIGATOR_PEOPLE_PROVIDERS,
+    parse: parseJsonArrayOrNull,
+    serialize: serializeNullableJsonArray,
+  },
+  investigatorSalaryProviders: {
+    kind: "typed" as const,
+    schema: z.array(z.string().trim().min(1).max(100)).min(1),
+    default: (): string[] => DEFAULT_INVESTIGATOR_SALARY_PROVIDERS,
+    parse: parseJsonArrayOrNull,
+    serialize: serializeNullableJsonArray,
+  },
+  investigatorBingSearchApiKey: {
+    kind: "secret" as const,
+    schema: z.string().trim().max(5000),
+    default: (): string | null =>
+      typeof process !== "undefined"
+        ? process.env.INVESTIGATOR_BING_SEARCH_API_KEY ||
+          process.env.BING_SEARCH_API_KEY ||
+          null
+        : null,
+    parse: parseNonEmptyStringOrNull,
+    serialize: (value: string | null | undefined): string | null =>
+      value ?? null,
+  },
+  investigatorBingSearchEndpoint: {
+    kind: "typed" as const,
+    schema: z.string().trim().url().max(2000),
+    default: (): string => DEFAULT_INVESTIGATOR_BING_SEARCH_ENDPOINT,
+    parse: parseNonEmptyStringOrNull,
+    serialize: (value: string | null | undefined): string | null =>
+      value ?? null,
+  },
+  investigatorBingSearchMarket: {
+    kind: "typed" as const,
+    schema: z.string().trim().max(20),
+    default: (): string => DEFAULT_INVESTIGATOR_BING_SEARCH_MARKET,
+    parse: parseNonEmptyStringOrNull,
+    serialize: (value: string | null | undefined): string | null =>
+      value ?? null,
+  },
+  investigatorBingSearchResultLimit: {
+    kind: "typed" as const,
+    schema: z.number().int().min(1).max(50),
+    default: (): number => DEFAULT_INVESTIGATOR_BING_SEARCH_RESULT_LIMIT,
+    parse: (raw: string | undefined): number | null => {
+      const parsed = raw ? parseInt(raw, 10) : NaN;
+      if (Number.isNaN(parsed)) return null;
+      return Math.min(50, Math.max(1, parsed));
+    },
+    serialize: serializeNullableNumber,
+  },
+  investigatorSummarySourceLimit: {
+    kind: "typed" as const,
+    schema: z.number().int().min(1).max(25),
+    default: (): number => DEFAULT_INVESTIGATOR_SUMMARY_SOURCE_LIMIT,
+    parse: (raw: string | undefined): number | null => {
+      const parsed = raw ? parseInt(raw, 10) : NaN;
+      if (Number.isNaN(parsed)) return null;
+      return Math.min(25, Math.max(1, parsed));
+    },
+    serialize: serializeNullableNumber,
+  },
+  investigatorSummaryExcerptMaxChars: {
+    kind: "typed" as const,
+    schema: z.number().int().min(100).max(2000),
+    default: (): number => DEFAULT_INVESTIGATOR_SUMMARY_EXCERPT_MAX_CHARS,
+    parse: (raw: string | undefined): number | null => {
+      const parsed = raw ? parseInt(raw, 10) : NaN;
+      if (Number.isNaN(parsed)) return null;
+      return Math.min(2000, Math.max(100, parsed));
+    },
+    serialize: serializeNullableNumber,
+  },
+  webSearchProviders: {
+    kind: "typed" as const,
+    schema: z.array(z.enum(WEB_SEARCH_PROVIDER_VALUES)),
+    default: (): WebSearchProviderId[] => DEFAULT_WEB_SEARCH_PROVIDERS,
+    parse: parseWebSearchProvidersOrNull,
+    serialize: serializeNullableJsonArray,
+  },
+  webSearchResultLimit: {
+    kind: "typed" as const,
+    schema: z.number().int().min(1).max(25),
+    default: (): number => DEFAULT_WEB_SEARCH_RESULT_LIMIT,
+    parse: (raw: string | undefined): number | null => {
+      const parsed = raw ? parseInt(raw, 10) : NaN;
+      if (Number.isNaN(parsed)) return null;
+      return Math.min(25, Math.max(1, parsed));
+    },
+    serialize: serializeNullableNumber,
+  },
+  webSearchMarket: {
+    kind: "typed" as const,
+    schema: z.string().trim().max(20),
+    default: (): string => DEFAULT_WEB_SEARCH_MARKET,
+    parse: parseNonEmptyStringOrNull,
+    serialize: (value: string | null | undefined): string | null =>
+      value ?? null,
+  },
+  webSearchBingEndpoint: {
+    kind: "typed" as const,
+    schema: z.string().trim().url().max(2000),
+    default: (): string => DEFAULT_WEB_SEARCH_BING_ENDPOINT,
+    parse: parseNonEmptyStringOrNull,
+    serialize: (value: string | null | undefined): string | null =>
+      value ?? null,
+  },
+  webSearchSearxngBaseUrl: {
+    kind: "typed" as const,
+    schema: z.string().trim().url().max(2000),
+    default: (): string => DEFAULT_WEB_SEARCH_SEARXNG_BASE_URL,
+    parse: parseNonEmptyStringOrNull,
+    serialize: (value: string | null | undefined): string | null =>
+      value ?? null,
+  },
   searchCities: {
     kind: "typed" as const,
-    schema: z.string().trim().max(100),
+    schema: z.string().trim().max(3000),
     default: (): string =>
       typeof process !== "undefined"
         ? process.env.SEARCH_CITIES || process.env.JOBSPY_LOCATION || ""
@@ -638,6 +899,35 @@ export const settingsRegistry = {
     parse: parseNonEmptyStringOrNull,
     serialize: (value: string | null | undefined): string | null =>
       value ?? null,
+  },
+  locationSearchMode: {
+    kind: "typed" as const,
+    schema: z.enum(LOCATION_INPUT_MODE_VALUES),
+    default: () => "radius" as const,
+    parse: parseNonEmptyStringOrNull,
+    serialize: (value: string | null | undefined): string | null =>
+      value ?? null,
+  },
+  locationLatitude: {
+    kind: "typed" as const,
+    schema: z.number().min(-90).max(90).nullable(),
+    default: (): number | null => null,
+    parse: parseNumberOrNull,
+    serialize: serializeNullableNumber,
+  },
+  locationLongitude: {
+    kind: "typed" as const,
+    schema: z.number().min(-180).max(180).nullable(),
+    default: (): number | null => null,
+    parse: parseNumberOrNull,
+    serialize: serializeNullableNumber,
+  },
+  locationRadiusMiles: {
+    kind: "typed" as const,
+    schema: z.number().int().min(1).max(200),
+    default: (): number => 50,
+    parse: parseIntOrNull,
+    serialize: serializeNullableNumber,
   },
   locationSearchScope: {
     kind: "typed" as const,
@@ -687,6 +977,13 @@ export const settingsRegistry = {
     serialize: serializeBitBool,
   },
   renderMarkdownInJobDescriptions: {
+    kind: "typed" as const,
+    schema: z.boolean(),
+    default: (): boolean => true,
+    parse: parseBitBoolOrNull,
+    serialize: serializeBitBool,
+  },
+  autoTailorOnManualImport: {
     kind: "typed" as const,
     schema: z.boolean(),
     default: (): boolean => true,
@@ -921,6 +1218,21 @@ export const settingsRegistry = {
   apifyToken: {
     kind: "secret" as const,
     envKey: "APIFY_TOKEN",
+    schema: z.string().trim().max(2000),
+  },
+  webSearchBingApiKey: {
+    kind: "secret" as const,
+    envKey: "WEB_SEARCH_BING_API_KEY",
+    schema: z.string().trim().max(2000),
+  },
+  webSearchSearxngApiKey: {
+    kind: "secret" as const,
+    envKey: "SEARXNG_API_KEY",
+    schema: z.string().trim().max(2000),
+  },
+  webSearchBraveApiKey: {
+    kind: "secret" as const,
+    envKey: "BRAVE_SEARCH_API_KEY",
     schema: z.string().trim().max(2000),
   },
   webhookSecret: {

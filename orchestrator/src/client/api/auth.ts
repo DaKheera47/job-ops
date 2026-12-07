@@ -33,6 +33,7 @@ export type AuthUser = {
   displayName: string | null;
   isSystemAdmin: boolean;
   isDisabled: boolean;
+  hasPassword: boolean;
   workspaceId: string;
   workspaceName: string;
   createdAt: string;
@@ -85,6 +86,37 @@ export async function setupFirstAdmin(input: {
   const data = parsed.data as { token?: string; user?: AuthUser } | undefined;
   if (!data?.token || !data.user) {
     throw new Error("Setup response was incomplete");
+  }
+  setAuthenticatedSession(data.token);
+  return data.user;
+}
+
+export async function signupWithCredentials(input: {
+  username: string;
+  password: string;
+  displayName?: string;
+}): Promise<AuthUser> {
+  const res = await fetch("/api/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const parsed = await readAuthResponse<{
+    token: string;
+    user: AuthUser;
+  }>(res);
+  if ("ok" in parsed) {
+    if (!parsed.ok) throw toApiError(res, parsed);
+    if (!parsed.data?.token || !parsed.data.user) {
+      throw new Error("Signup response was incomplete");
+    }
+    setAuthenticatedSession(parsed.data.token);
+    return parsed.data.user;
+  }
+  if (!parsed.success) throw toApiError(res, parsed);
+  const data = parsed.data as { token?: string; user?: AuthUser } | undefined;
+  if (!data?.token || !data.user) {
+    throw new Error("Signup response was incomplete");
   }
   setAuthenticatedSession(data.token);
   return data.user;
@@ -176,9 +208,12 @@ export async function resetWorkspaceUserPassword(
   );
 }
 
-export async function changeOwnPassword(password: string): Promise<void> {
+export async function changeOwnPassword(input: {
+  password: string;
+  currentPassword?: string;
+}): Promise<void> {
   await fetchApi<{ userId: string }>("/workspaces/me/password", {
     method: "POST",
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(input),
   });
 }

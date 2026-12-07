@@ -9,9 +9,13 @@ node_modules/
 **/.docusaurus/
 docs-site/.docusaurus/
 docs-site/build/
+orchestrator/build/
 
 # Data directory (bind mount in Docker)
 data/
+
+# Crawlee / extractor runtime storage at repo root
+storage/
 
 # Extractor storage outputs and cached auth
 extractors/ukvisajobs/storage/
@@ -25,3 +29,7 @@ tmp/
 
 # Virtual environment for Python
 .venv
+**.log
+
+# Runtime storage artifacts
+orchestrator/storage

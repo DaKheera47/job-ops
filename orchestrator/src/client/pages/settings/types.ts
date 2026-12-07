@@ -3,6 +3,7 @@ import type {
   ChatStyleManualLanguage,
   LlmPurposeApiKeyHints,
   LlmPurposeOverrides,
+  WebSearchProviderId,
 } from "@shared/types.js";
 
 export type EffectiveDefault<T> = {
@@ -25,6 +26,7 @@ export type WebhookValues = EffectiveDefault<string>;
 export type DisplayValues = {
   showSponsorInfo: EffectiveDefault<boolean>;
   renderMarkdownInJobDescriptions: EffectiveDefault<boolean>;
+  autoTailorOnManualImport: EffectiveDefault<boolean>;
 };
 export type ChatValues = {
   tone: EffectiveDefault<string>;
@@ -61,7 +63,6 @@ export type ScoringValues = {
   missingSalaryPenalty: EffectiveDefault<number>;
   autoSkipScoreThreshold: EffectiveDefault<number | null>;
   blockedCompanyKeywords: EffectiveDefault<string[]>;
-  scoringInstructions: EffectiveDefault<string>;
 };
 
 export type TypstStyleValues = {
@@ -77,4 +78,21 @@ export type PromptTemplatesValues = {
   ghostwriterSystemPromptTemplate: EffectiveDefault<string>;
   tailoringPromptTemplate: EffectiveDefault<string>;
   scoringPromptTemplate: EffectiveDefault<string>;
+};
+
+export type InvestigatorValues = {
+  summarySourceLimit: EffectiveDefault<number>;
+  excerptMaxChars: EffectiveDefault<number>;
+  systemPromptTemplate: EffectiveDefault<string>;
+};
+
+export type WebSearchValues = {
+  providers: EffectiveDefault<WebSearchProviderId[]>;
+  resultLimit: EffectiveDefault<number>;
+  market: EffectiveDefault<string>;
+  bingEndpoint: EffectiveDefault<string>;
+  searxngBaseUrl: EffectiveDefault<string>;
+  bingApiKeyHint: string | null;
+  searxngApiKeyHint: string | null;
+  braveApiKeyHint: string | null;
 };

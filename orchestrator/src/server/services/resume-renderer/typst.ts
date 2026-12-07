@@ -6,7 +6,11 @@ import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "@infra/logger";
 import { sanitizeUnknown } from "@infra/sanitize";
-import { TYPST_THEME_VALUES, type TypstTheme } from "@shared/types";
+import {
+  type PdfPaperSize,
+  TYPST_THEME_VALUES,
+  type TypstTheme,
+} from "@shared/types";
 import { getLatexResumeSectionTitles } from "./document";
 import { materializeResumePicture } from "./picture";
 import type {
@@ -25,6 +29,11 @@ const TYPST_TIMEOUT_MS = 120_000;
 const OUTPUT_FILENAME = "resume.pdf";
 const RESUME_DATA_FILENAME = "resume-data.json";
 const THEME_MANIFEST_FILENAME = "theme.json";
+const TYPST_PAPER_NAMES: Record<PdfPaperSize, string> = {
+  auto: "a4",
+  a4: "a4",
+  letter: "us-letter",
+};
 
 const REQUIRED_NATIVE_TOKEN_KEYS = [
   "pageMargin",
@@ -541,11 +550,13 @@ async function loadTemplate(theme: TypstTheme): Promise<{
   return { manifest, template, tokens };
 }
 
-function replaceSharedTypstPlaceholders(template: string): string {
-  return template.replaceAll(
-    "__RESUME_DATA_PATH__",
-    JSON.stringify(RESUME_DATA_FILENAME),
-  );
+function replaceSharedTypstPlaceholders(
+  template: string,
+  paperSize: PdfPaperSize,
+): string {
+  return template
+    .replaceAll("__RESUME_DATA_PATH__", JSON.stringify(RESUME_DATA_FILENAME))
+    .replaceAll("__PAGE_PAPER__", JSON.stringify(TYPST_PAPER_NAMES[paperSize]));
 }
 
 function lightenHex(hex: string, whiteFactor: number): string {
@@ -601,10 +612,11 @@ function replaceStylePlaceholders(
 function buildAdaptedTypstDocument(
   document: LatexResumeDocument,
   template: string,
+  paperSize: PdfPaperSize,
   overrides?: LatexResumeStyleOverrides,
 ): string {
   return replaceStylePlaceholders(
-    replaceSharedTypstPlaceholders(template),
+    replaceSharedTypstPlaceholders(template, paperSize),
     document,
     overrides,
   );
@@ -645,6 +657,7 @@ export function buildTypstDocument(
   document: LatexResumeDocument,
   template: string,
   tokens: TypstThemeTokens,
+  paperSize: PdfPaperSize = "auto",
   overrides?: LatexResumeStyleOverrides,
 ): string {
   const titles = document.sectionTitles ?? getLatexResumeSectionTitles();
@@ -666,7 +679,7 @@ export function buildTypstDocument(
     .join("\n\n");
 
   return replaceStylePlaceholders(
-    replaceSharedTypstPlaceholders(template)
+    replaceSharedTypstPlaceholders(template, paperSize)
       .replace("__PAGE_MARGIN__", tokens.pageMargin)
       .replace("__BODY_SIZE__", tokens.bodySize)
       .replace("__PAR_LEADING__", tokens.parLeading)
@@ -799,6 +812,7 @@ export const typstResumeRenderer: ResumeRenderer = {
     jobId,
     typstTheme = "classic",
     typstStyleOverrides,
+    paperSize = "auto",
   }) {
     const tempDir = await mkdtemp(join(tmpdir(), "job-ops-resume-render-"));
     const typPath = join(tempDir, "resume.typ");
@@ -827,6 +841,7 @@ export const typstResumeRenderer: ResumeRenderer = {
           typstDocument,
           template,
           tokens,
+          paperSize,
           typstStyleOverrides,
         );
         resumeDataDoc = typstDocument;
@@ -834,11 +849,11 @@ export const typstResumeRenderer: ResumeRenderer = {
         typst = buildAdaptedTypstDocument(
           typstDocument,
           template,
+          paperSize,
           typstStyleOverrides,
         );
         resumeDataDoc = convertDocFieldsToTypst(typstDocument);
       }
-
       await writeFile(resumeDataPath, JSON.stringify(resumeDataDoc), "utf8");
       await writeFile(typPath, typst, "utf8");
       await runTypst({
@@ -898,6 +913,7 @@ export async function renderTypstPdf(args: {
   jobId: string;
   typstTheme?: TypstTheme;
   typstStyleOverrides?: LatexResumeStyleOverrides;
+  paperSize?: PdfPaperSize;
 }): Promise<void> {
   await typstResumeRenderer.render(args);
 }

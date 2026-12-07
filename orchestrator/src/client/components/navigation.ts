@@ -2,10 +2,12 @@ import {
   Columns3,
   Eye,
   FilePenLine,
+  GitCompareArrows,
   Home,
   Inbox,
   LayoutDashboard,
   Link2,
+  Search,
   Settings,
   Shield,
 } from "lucide-react";
@@ -42,6 +44,12 @@ export const NAV_LINKS: NavLink[] = [
     icon: FilePenLine,
     activePaths: ["/design-resume"],
   },
+  {
+    to: "/compare",
+    label: "Compare",
+    icon: GitCompareArrows,
+    activePaths: ["/compare"],
+  },
   { to: "/tracking-inbox", label: "Tracking Inbox", icon: Inbox },
   {
     to: "/tracer-links",
@@ -51,6 +59,7 @@ export const NAV_LINKS: NavLink[] = [
   },
   { to: "/visa-sponsors", label: "Visa Sponsors", icon: Shield },
   { to: "/watchlist", label: "Watchlist", icon: Eye },
+  { to: "/investigator", label: "Investigator", icon: Search },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 

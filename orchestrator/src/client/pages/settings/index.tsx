@@ -4,7 +4,6 @@ import {
   type SectionWorkspaceBadge,
   SectionWorkspaceNav,
   SectionWorkspacePanel,
-  sectionWorkspaceItemMatchesSearch,
 } from "@client/components/section-workspace/SectionWorkspace";
 import { useUpdateSettingsMutation } from "@client/hooks/queries/useSettingsMutation";
 import { useRxResumeConfigState } from "@client/hooks/useRxResumeConfigState";
@@ -19,10 +18,13 @@ import {
   validateAndMaybePersistRxResumeMode,
 } from "@client/lib/rxresume-config";
 import { BackupSettingsSection } from "@client/pages/settings/components/BackupSettingsSection";
+import { BillingSettingsSection } from "@client/pages/settings/components/BillingSettingsSection";
 import { ChatSettingsSection } from "@client/pages/settings/components/ChatSettingsSection";
 import { DangerZoneSection } from "@client/pages/settings/components/DangerZoneSection";
 import { DisplaySettingsSection } from "@client/pages/settings/components/DisplaySettingsSection";
 import { EnvironmentSettingsSection } from "@client/pages/settings/components/EnvironmentSettingsSection";
+import { InvestigatorSettingsSection } from "@client/pages/settings/components/InvestigatorSettingsSection";
+import { LogSettingsSection } from "@client/pages/settings/components/LogSettingsSection";
 import { ModelSettingsSection } from "@client/pages/settings/components/ModelSettingsSection";
 import { PromptTemplatesSection } from "@client/pages/settings/components/PromptTemplatesSection";
 import { ReactiveResumeSection } from "@client/pages/settings/components/ReactiveResumeSection";
@@ -30,6 +32,7 @@ import { ScoringSettingsSection } from "@client/pages/settings/components/Scorin
 import { TracerLinksSettingsSection } from "@client/pages/settings/components/TracerLinksSettingsSection";
 import { TypstStyleSettingsSection } from "@client/pages/settings/components/TypstStyleSettingsSection";
 import { WebhooksSection } from "@client/pages/settings/components/WebhooksSection";
+import { WebSearchSettingsSection } from "@client/pages/settings/components/WebSearchSettingsSection";
 import {
   type LlmProviderId,
   normalizeLlmProvider,
@@ -47,7 +50,9 @@ import type {
   ResumeProjectCatalogItem,
   ResumeProjectsSettings,
   ValidationResult,
+  WebSearchProviderId,
 } from "@shared/types.js";
+import { WEB_SEARCH_PROVIDER_VALUES } from "@shared/types.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Settings } from "lucide-react";
 import type React from "react";
@@ -65,6 +70,15 @@ import { formatUserFacingError } from "@/client/lib/error-format";
 import { showErrorToast } from "@/client/lib/error-toast";
 import { queryKeys } from "@/client/lib/queryKeys";
 import { Button } from "@/components/ui/button";
+import {
+  findSettingsGroupBySection,
+  getAllSettingsSectionIds,
+  matchesSettingsSearch,
+  SECTION_FIELD_MAP,
+  SETTINGS_NAV_GROUPS,
+  type SettingsGroupId,
+  type SettingsSectionId,
+} from "./sections";
 
 const DEFAULT_FORM_VALUES: UpdateSettingsInput = {
   model: "",
@@ -87,9 +101,11 @@ const DEFAULT_FORM_VALUES: UpdateSettingsInput = {
   typstTextColor: "",
   typstBackgroundColor: "",
   typstSecondaryBackgroundColor: "",
+  pdfPaperSize: "auto",
   rxresumeBaseResumeId: null,
   showSponsorInfo: null,
   renderMarkdownInJobDescriptions: null,
+  autoTailorOnManualImport: null,
   chatStyleTone: "",
   chatStyleFormality: "",
   chatStyleConstraints: "",
@@ -113,10 +129,20 @@ const DEFAULT_FORM_VALUES: UpdateSettingsInput = {
   missingSalaryPenalty: null,
   autoSkipScoreThreshold: null,
   blockedCompanyKeywords: [],
-  scoringInstructions: "",
   ghostwriterSystemPromptTemplate: "",
   tailoringPromptTemplate: "",
   scoringPromptTemplate: "",
+  investigatorSummarySystemPromptTemplate: "",
+  investigatorSummarySourceLimit: null,
+  investigatorSummaryExcerptMaxChars: null,
+  webSearchProviders: [],
+  webSearchResultLimit: null,
+  webSearchMarket: "",
+  webSearchBingEndpoint: null,
+  webSearchSearxngBaseUrl: null,
+  webSearchBingApiKey: "",
+  webSearchSearxngApiKey: "",
+  webSearchBraveApiKey: "",
 };
 
 type LlmProviderValue = LlmProviderId | null;
@@ -132,252 +158,6 @@ const EMPTY_RXRESUME_VALIDATION_BADGE_STATE: RxResumeValidationBadgeState = {
   message: null,
   status: null,
 };
-
-type SettingsSectionId =
-  | "model"
-  | "chat"
-  | "prompt-templates"
-  | "scoring"
-  | "reactive-resume"
-  | "webhooks"
-  | "tracer-links"
-  | "environment"
-  | "display"
-  | "typst-style"
-  | "backup"
-  | "danger-zone";
-
-type SettingsGroupId =
-  | "ai"
-  | "scoring"
-  | "integrations"
-  | "workspaces"
-  | "display"
-  | "backups"
-  | "danger";
-
-type SettingsSectionDescriptor = {
-  id: SettingsSectionId;
-  label: string;
-  description: string;
-  searchTerms: string[];
-};
-
-type SettingsNavGroup = {
-  id: SettingsGroupId;
-  items: SettingsSectionDescriptor[];
-  label: string;
-};
-
-const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
-  {
-    id: "ai",
-    label: "AI",
-    items: [
-      {
-        id: "model",
-        label: "Models",
-        description: "Provider, API credentials, and task-specific overrides.",
-        searchTerms: [
-          "llm",
-          "provider",
-          "openai",
-          "glm",
-          "gemini",
-          "gemini_cli",
-          "ollama",
-          "codex",
-        ],
-      },
-      {
-        id: "chat",
-        label: "Writing Style",
-        description: "Tone, language, presets, and writing constraints.",
-        searchTerms: ["ghostwriter", "language", "tone", "formality"],
-      },
-      {
-        id: "prompt-templates",
-        label: "Prompt Templates",
-        description:
-          "Base AI instructions for Ghostwriter, tailoring, and scoring.",
-        searchTerms: ["prompt", "templates", "system prompt", "instructions"],
-      },
-    ],
-  },
-  {
-    id: "scoring",
-    label: "Scoring",
-    items: [
-      {
-        id: "scoring",
-        label: "Rules & Filters",
-        description:
-          "Salary penalties, thresholds, keywords, and scorer hints.",
-        searchTerms: ["threshold", "salary", "keywords", "instructions"],
-      },
-    ],
-  },
-  {
-    id: "integrations",
-    label: "Integrations",
-    items: [
-      {
-        id: "reactive-resume",
-        label: "Reactive Resume",
-        description: "Resume sync, templates, and project selection.",
-        searchTerms: ["rxresume", "resume", "projects", "template"],
-      },
-      {
-        id: "webhooks",
-        label: "Webhooks",
-        description: "Pipeline and job completion event destinations.",
-        searchTerms: ["hooks", "notifications", "pipeline", "applied"],
-      },
-      {
-        id: "tracer-links",
-        label: "Tracer Links",
-        description: "Public URL readiness and verification state.",
-        searchTerms: ["public url", "verify", "readiness", "health"],
-      },
-    ],
-  },
-  {
-    id: "workspaces",
-    label: "Workspaces & Security",
-    items: [
-      {
-        id: "environment",
-        label: "Workspace Access",
-        description: "Service credentials and authentication protection.",
-        searchTerms: ["security", "auth", "adzuna", "ukvisajobs"],
-      },
-    ],
-  },
-  {
-    id: "display",
-    label: "Display",
-    items: [
-      {
-        id: "display",
-        label: "Display Preferences",
-        description: "Sponsor badges and markdown rendering behavior.",
-        searchTerms: ["markdown", "sponsor", "rendering", "appearance"],
-      },
-      {
-        id: "typst-style",
-        label: "Typst Theme Style",
-        description:
-          "Override fonts and colors for Typst-rendered PDF resumes.",
-        searchTerms: [
-          "typst",
-          "font",
-          "color",
-          "typography",
-          "primary",
-          "text",
-          "background",
-          "heading",
-          "body",
-        ],
-      },
-    ],
-  },
-  {
-    id: "backups",
-    label: "Backups",
-    items: [
-      {
-        id: "backup",
-        label: "Backups",
-        description: "Automatic schedules, retention, and manual snapshots.",
-        searchTerms: ["recovery", "database", "restore", "schedule"],
-      },
-    ],
-  },
-  {
-    id: "danger",
-    label: "Danger Zone",
-    items: [
-      {
-        id: "danger-zone",
-        label: "Danger Zone",
-        description: "Delete jobs, runs, or the full local database.",
-        searchTerms: ["delete", "clear", "cleanup", "destructive"],
-      },
-    ],
-  },
-];
-
-const SECTION_FIELD_MAP: Record<
-  SettingsSectionId,
-  Array<keyof UpdateSettingsInput>
-> = {
-  model: [
-    "llmProvider",
-    "llmBaseUrl",
-    "llmApiKey",
-    "llmPurposeOverrides",
-    "llmPurposeApiKeys",
-    "model",
-    "modelScorer",
-    "modelTailoring",
-    "modelProjectSelection",
-  ],
-  chat: [
-    "chatStyleTone",
-    "chatStyleFormality",
-    "chatStyleConstraints",
-    "chatStyleDoNotUse",
-    "ghostwriterStopSlopEnabled",
-    "chatStyleLanguageMode",
-    "chatStyleManualLanguage",
-  ],
-  "prompt-templates": [
-    "ghostwriterSystemPromptTemplate",
-    "tailoringPromptTemplate",
-    "scoringPromptTemplate",
-  ],
-  scoring: [
-    "penalizeMissingSalary",
-    "missingSalaryPenalty",
-    "autoSkipScoreThreshold",
-    "blockedCompanyKeywords",
-    "scoringInstructions",
-  ],
-  "reactive-resume": [
-    "pdfRenderer",
-    "rxresumeBaseResumeId",
-    "rxresumeApiKey",
-    "rxresumeUrl",
-    "resumeProjects",
-  ],
-  webhooks: ["pipelineWebhookUrl", "jobCompleteWebhookUrl", "webhookSecret"],
-  "tracer-links": [],
-  environment: [
-    "ukvisajobsEmail",
-    "ukvisajobsPassword",
-    "adzunaAppId",
-    "adzunaAppKey",
-  ],
-  display: ["showSponsorInfo", "renderMarkdownInJobDescriptions"],
-  "typst-style": [
-    "typstBodyFont",
-    "typstHeadingFont",
-    "typstPrimaryColor",
-    "typstTextColor",
-    "typstBackgroundColor",
-    "typstSecondaryBackgroundColor",
-  ],
-  backup: ["backupEnabled", "backupHour", "backupMaxCount"],
-  "danger-zone": [],
-};
-
-function matchesSettingsSearch(
-  searchTerm: string,
-  item: SettingsSectionDescriptor,
-): boolean {
-  return sectionWorkspaceItemMatchesSearch(searchTerm, item);
-}
 
 const getRxResumeValidationFields = (): Array<keyof UpdateSettingsInput> => [
   "rxresumeApiKey",
@@ -444,9 +224,11 @@ const NULL_SETTINGS_PAYLOAD: UpdateSettingsInput = {
   typstTextColor: null,
   typstBackgroundColor: null,
   typstSecondaryBackgroundColor: null,
+  pdfPaperSize: null,
   rxresumeBaseResumeId: null,
   showSponsorInfo: null,
   renderMarkdownInJobDescriptions: null,
+  autoTailorOnManualImport: null,
   chatStyleTone: null,
   chatStyleFormality: null,
   chatStyleConstraints: null,
@@ -471,11 +253,38 @@ const NULL_SETTINGS_PAYLOAD: UpdateSettingsInput = {
   missingSalaryPenalty: null,
   autoSkipScoreThreshold: null,
   blockedCompanyKeywords: null,
-  scoringInstructions: null,
   ghostwriterSystemPromptTemplate: null,
   tailoringPromptTemplate: null,
   scoringPromptTemplate: null,
+  investigatorSummarySystemPromptTemplate: null,
+  investigatorSummarySourceLimit: null,
+  investigatorSummaryExcerptMaxChars: null,
+  webSearchProviders: null,
+  webSearchResultLimit: null,
+  webSearchMarket: null,
+  webSearchBingEndpoint: null,
+  webSearchSearxngBaseUrl: null,
+  webSearchBingApiKey: null,
+  webSearchSearxngApiKey: null,
+  webSearchBraveApiKey: null,
 };
+
+function getResetSettingsPayload(
+  canEditLlmSettings: boolean,
+): Partial<UpdateSettingsInput> {
+  if (canEditLlmSettings) return NULL_SETTINGS_PAYLOAD;
+  const payload: Partial<UpdateSettingsInput> = { ...NULL_SETTINGS_PAYLOAD };
+  delete payload.model;
+  delete payload.modelScorer;
+  delete payload.modelTailoring;
+  delete payload.modelProjectSelection;
+  delete payload.llmProvider;
+  delete payload.llmBaseUrl;
+  delete payload.llmApiKey;
+  delete payload.llmPurposeOverrides;
+  delete payload.llmPurposeApiKeys;
+  return payload;
+}
 
 const mapSettingsToForm = (data: AppSettings): UpdateSettingsInput => ({
   model: data.model.override ?? "",
@@ -501,10 +310,12 @@ const mapSettingsToForm = (data: AppSettings): UpdateSettingsInput => ({
   typstBackgroundColor: data.typstBackgroundColor.override ?? "",
   typstSecondaryBackgroundColor:
     data.typstSecondaryBackgroundColor.override ?? "",
+  pdfPaperSize: data.pdfPaperSize.override ?? data.pdfPaperSize.value,
   rxresumeBaseResumeId: data.rxresumeBaseResumeId,
   showSponsorInfo: data.showSponsorInfo.override,
   renderMarkdownInJobDescriptions:
     data.renderMarkdownInJobDescriptions.override,
+  autoTailorOnManualImport: data.autoTailorOnManualImport.override,
   chatStyleTone: data.chatStyleTone.override ?? "",
   chatStyleFormality: data.chatStyleFormality.override ?? "",
   chatStyleConstraints: data.chatStyleConstraints.override ?? "",
@@ -529,11 +340,24 @@ const mapSettingsToForm = (data: AppSettings): UpdateSettingsInput => ({
   missingSalaryPenalty: data.missingSalaryPenalty.override,
   autoSkipScoreThreshold: data.autoSkipScoreThreshold.override,
   blockedCompanyKeywords: data.blockedCompanyKeywords.override ?? [],
-  scoringInstructions: data.scoringInstructions.override ?? "",
   ghostwriterSystemPromptTemplate:
     data.ghostwriterSystemPromptTemplate.value ?? "",
   tailoringPromptTemplate: data.tailoringPromptTemplate.value ?? "",
   scoringPromptTemplate: data.scoringPromptTemplate.value ?? "",
+  investigatorSummarySystemPromptTemplate:
+    data.investigatorSummarySystemPromptTemplate.override ?? "",
+  investigatorSummarySourceLimit: data.investigatorSummarySourceLimit.override,
+  investigatorSummaryExcerptMaxChars:
+    data.investigatorSummaryExcerptMaxChars.override,
+  webSearchProviders:
+    data.webSearchProviders.override ?? data.webSearchProviders.value ?? [],
+  webSearchResultLimit: data.webSearchResultLimit.override,
+  webSearchMarket: data.webSearchMarket.override ?? "",
+  webSearchBingEndpoint: data.webSearchBingEndpoint.override ?? null,
+  webSearchSearxngBaseUrl: data.webSearchSearxngBaseUrl.override ?? null,
+  webSearchBingApiKey: "",
+  webSearchSearxngApiKey: "",
+  webSearchBraveApiKey: "",
 });
 
 const normalizeString = (value: string | null | undefined) => {
@@ -595,6 +419,21 @@ const normalizePurposeApiKeys = (
 const stringArraysEqual = (left: string[], right: string[]): boolean => {
   if (left.length !== right.length) return false;
   return left.every((value, index) => value === right[index]);
+};
+
+const normalizeWebSearchProviders = (
+  value: WebSearchProviderId[] | null | undefined,
+): WebSearchProviderId[] => {
+  const allowed = new Set<string>(WEB_SEARCH_PROVIDER_VALUES);
+  const out: WebSearchProviderId[] = [];
+  const seen = new Set<string>();
+  for (const provider of value ?? []) {
+    if (!allowed.has(provider)) continue;
+    if (seen.has(provider)) continue;
+    seen.add(provider);
+    out.push(provider);
+  }
+  return out;
 };
 
 const nullIfSame = <T,>(value: T | null | undefined, defaultValue: T) =>
@@ -667,6 +506,10 @@ const getDerivedSettings = (settings: AppSettings | null) => {
         effective: settings?.typstTheme?.value ?? "classic",
         default: settings?.typstTheme?.default ?? "classic",
       },
+      pdfPaperSize: {
+        effective: settings?.pdfPaperSize?.value ?? "auto",
+        default: settings?.pdfPaperSize?.default ?? "auto",
+      },
     },
     typstStyle: {
       bodyFont: {
@@ -702,6 +545,10 @@ const getDerivedSettings = (settings: AppSettings | null) => {
       renderMarkdownInJobDescriptions: {
         effective: settings?.renderMarkdownInJobDescriptions?.value ?? true,
         default: settings?.renderMarkdownInJobDescriptions?.default ?? true,
+      },
+      autoTailorOnManualImport: {
+        effective: settings?.autoTailorOnManualImport?.value ?? true,
+        default: settings?.autoTailorOnManualImport?.default ?? true,
       },
     },
     chat: {
@@ -789,10 +636,6 @@ const getDerivedSettings = (settings: AppSettings | null) => {
         effective: settings?.blockedCompanyKeywords?.value ?? [],
         default: settings?.blockedCompanyKeywords?.default ?? [],
       },
-      scoringInstructions: {
-        effective: settings?.scoringInstructions?.value ?? "",
-        default: settings?.scoringInstructions?.default ?? "",
-      },
     },
     promptTemplates: {
       ghostwriterSystemPromptTemplate: {
@@ -808,6 +651,51 @@ const getDerivedSettings = (settings: AppSettings | null) => {
         default: settings?.scoringPromptTemplate?.default ?? "",
       },
     },
+    investigator: {
+      systemPromptTemplate: {
+        effective:
+          settings?.investigatorSummarySystemPromptTemplate?.value ?? "",
+        default:
+          settings?.investigatorSummarySystemPromptTemplate?.default ?? "",
+      },
+      summarySourceLimit: {
+        effective: settings?.investigatorSummarySourceLimit?.value ?? 10,
+        default: settings?.investigatorSummarySourceLimit?.default ?? 10,
+      },
+      excerptMaxChars: {
+        effective: settings?.investigatorSummaryExcerptMaxChars?.value ?? 500,
+        default: settings?.investigatorSummaryExcerptMaxChars?.default ?? 500,
+      },
+    },
+    webSearch: {
+      providers: {
+        effective: settings?.webSearchProviders?.value ?? [],
+        default: settings?.webSearchProviders?.default ?? [],
+      },
+      resultLimit: {
+        effective: settings?.webSearchResultLimit?.value ?? 8,
+        default: settings?.webSearchResultLimit?.default ?? 8,
+      },
+      market: {
+        effective: settings?.webSearchMarket?.value ?? "en-US",
+        default: settings?.webSearchMarket?.default ?? "en-US",
+      },
+      bingEndpoint: {
+        effective:
+          settings?.webSearchBingEndpoint?.value ??
+          "https://api.bing.microsoft.com/v7.0/search",
+        default:
+          settings?.webSearchBingEndpoint?.default ??
+          "https://api.bing.microsoft.com/v7.0/search",
+      },
+      searxngBaseUrl: {
+        effective: settings?.webSearchSearxngBaseUrl?.value ?? "",
+        default: settings?.webSearchSearxngBaseUrl?.default ?? "",
+      },
+      bingApiKeyHint: settings?.webSearchBingApiKeyHint ?? null,
+      searxngApiKeyHint: settings?.webSearchSearxngApiKeyHint ?? null,
+      braveApiKeyHint: settings?.webSearchBraveApiKeyHint ?? null,
+    },
   };
 };
 
@@ -821,14 +709,10 @@ export const SettingsPage: React.FC = () => {
 
   useEffect(() => {
     const hash = location.hash.replace(/^#/, "");
-    const allSectionIds = SETTINGS_NAV_GROUPS.flatMap((g) =>
-      g.items.map((i) => i.id),
-    );
+    const allSectionIds = getAllSettingsSectionIds();
     if (hash && allSectionIds.includes(hash as SettingsSectionId)) {
       setActiveSection(hash as SettingsSectionId);
-      const parentGroup = SETTINGS_NAV_GROUPS.find((g) =>
-        g.items.some((i) => i.id === hash),
-      );
+      const parentGroup = findSettingsGroupBySection(hash as SettingsSectionId);
       if (parentGroup) {
         setOpenGroups((prev) =>
           prev.includes(parentGroup.id) ? prev : [...prev, parentGroup.id],
@@ -839,6 +723,7 @@ export const SettingsPage: React.FC = () => {
 
   const [settingsSearch, setSettingsSearch] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [isBillingBusy, setIsBillingBusy] = useState(false);
   const [rxresumeValidationStatus, setRxresumeValidationStatus] =
     useState<RxResumeValidationBadgeState>(
       EMPTY_RXRESUME_VALIDATION_BADGE_STATE,
@@ -890,16 +775,48 @@ export const SettingsPage: React.FC = () => {
     queryKey: queryKeys.settings.current(),
     queryFn: api.getSettings,
   });
+  const appStatusQuery = useQuery({
+    queryKey: queryKeys.app.status(),
+    queryFn: api.getAppStatus,
+  });
+  const isHostedMode = appStatusQuery.data?.appMode === "hosted";
+  const billingQuery = useQuery({
+    queryKey: queryKeys.billing.status(),
+    queryFn: api.getBillingStatus,
+    enabled: isHostedMode,
+  });
+  const currentUserQuery = useQuery({
+    queryKey: ["auth", "me"],
+    queryFn: api.getCurrentAuthUser,
+    retry: false,
+  });
   const backupsQuery = useQuery({
     queryKey: queryKeys.backups.list(),
     queryFn: api.getBackups,
+    enabled: currentUserQuery.data?.isSystemAdmin === true,
   });
   const updateSettingsMutation = useUpdateSettingsMutation();
   const isLoading = settingsQuery.isLoading;
   const backups = backupsQuery.data?.backups ?? [];
   const nextScheduled = backupsQuery.data?.nextScheduled ?? null;
   const isLoadingBackups = backupsQuery.isLoading;
+  const canEditLlmSettings = isHostedMode
+    ? (billingQuery.data?.userEditableLlmSettings ?? false)
+    : (appStatusQuery.data?.capabilities.userEditableLlmSettings ?? true);
+  useQueryErrorToast(appStatusQuery.error, "Failed to load app status");
   useQueryErrorToast(backupsQuery.error, "Failed to load backups");
+  useQueryErrorToast(billingQuery.error, "Failed to load billing status");
+
+  const openStripe = async (createSession: () => Promise<{ url: string }>) => {
+    setIsBillingBusy(true);
+    try {
+      const { url } = await createSession();
+      window.location.assign(url);
+    } catch (error) {
+      showErrorToast(error, "Failed to open Stripe");
+      setIsBillingBusy(false);
+    }
+  };
 
   const resumeProjectsValue = useWatch({
     control,
@@ -988,6 +905,8 @@ export const SettingsPage: React.FC = () => {
     backup,
     scoring,
     promptTemplates,
+    investigator,
+    webSearch,
   } = derived;
 
   const handleCreateBackup = async () => {
@@ -1162,15 +1081,15 @@ export const SettingsPage: React.FC = () => {
         envPayload.adzunaAppId = normalizeString(data.adzunaAppId);
       }
 
-      if (dirtyFields.llmProvider) {
+      if (canEditLlmSettings && dirtyFields.llmProvider) {
         envPayload.llmProvider = data.llmProvider ?? null;
       }
 
-      if (dirtyFields.llmBaseUrl) {
+      if (canEditLlmSettings && dirtyFields.llmBaseUrl) {
         envPayload.llmBaseUrl = normalizeString(data.llmBaseUrl);
       }
 
-      if (dirtyFields.llmApiKey) {
+      if (canEditLlmSettings && dirtyFields.llmApiKey) {
         const value = normalizePrivateInput(data.llmApiKey);
         if (value !== undefined) envPayload.llmApiKey = value;
       }
@@ -1195,40 +1114,60 @@ export const SettingsPage: React.FC = () => {
         if (value !== undefined) envPayload.webhookSecret = value;
       }
 
+      if (dirtyFields.webSearchBingApiKey) {
+        const value = normalizePrivateInput(data.webSearchBingApiKey);
+        if (value !== undefined) envPayload.webSearchBingApiKey = value;
+      }
+
+      if (dirtyFields.webSearchSearxngApiKey) {
+        const value = normalizePrivateInput(data.webSearchSearxngApiKey);
+        if (value !== undefined) envPayload.webSearchSearxngApiKey = value;
+      }
+
+      if (dirtyFields.webSearchBraveApiKey) {
+        const value = normalizePrivateInput(data.webSearchBraveApiKey);
+        if (value !== undefined) envPayload.webSearchBraveApiKey = value;
+      }
+      const llmPayload: Partial<UpdateSettingsInput> = canEditLlmSettings
+        ? {
+            model: dirtyFields.llmProvider
+              ? dirtyFields.model
+                ? normalizeString(data.model)
+                : null
+              : normalizeString(data.model),
+            ...(dirtyFields.llmProvider
+              ? {
+                  modelScorer: null,
+                  modelTailoring: null,
+                  modelProjectSelection: null,
+                  llmPurposeOverrides: normalizePurposeOverrides(
+                    data.llmPurposeOverrides,
+                    { dropInheritedProviderOverrides: true },
+                  ),
+                }
+              : {}),
+            ...(dirtyFields.llmPurposeOverrides
+              ? {
+                  llmPurposeOverrides: normalizePurposeOverrides(
+                    data.llmPurposeOverrides,
+                  ),
+                  modelScorer: null,
+                  modelTailoring: null,
+                  modelProjectSelection: null,
+                }
+              : {}),
+            ...(dirtyFields.llmPurposeApiKeys
+              ? {
+                  llmPurposeApiKeys: normalizePurposeApiKeys(
+                    data.llmPurposeApiKeys,
+                  ),
+                }
+              : {}),
+          }
+        : {};
+
       const payload: Partial<UpdateSettingsInput> = {
-        model: dirtyFields.llmProvider
-          ? dirtyFields.model
-            ? normalizeString(data.model)
-            : null
-          : normalizeString(data.model),
-        ...(dirtyFields.llmProvider
-          ? {
-              modelScorer: null,
-              modelTailoring: null,
-              modelProjectSelection: null,
-              llmPurposeOverrides: normalizePurposeOverrides(
-                data.llmPurposeOverrides,
-                { dropInheritedProviderOverrides: true },
-              ),
-            }
-          : {}),
-        ...(dirtyFields.llmPurposeOverrides
-          ? {
-              llmPurposeOverrides: normalizePurposeOverrides(
-                data.llmPurposeOverrides,
-              ),
-              modelScorer: null,
-              modelTailoring: null,
-              modelProjectSelection: null,
-            }
-          : {}),
-        ...(dirtyFields.llmPurposeApiKeys
-          ? {
-              llmPurposeApiKeys: normalizePurposeApiKeys(
-                data.llmPurposeApiKeys,
-              ),
-            }
-          : {}),
+        ...llmPayload,
         pipelineWebhookUrl: normalizeString(data.pipelineWebhookUrl),
         jobCompleteWebhookUrl: normalizeString(data.jobCompleteWebhookUrl),
         resumeProjects: resumeProjectsOverride,
@@ -1264,6 +1203,10 @@ export const SettingsPage: React.FC = () => {
           normalizeString(data.typstSecondaryBackgroundColor),
           typstStyle.secondaryBackgroundColor.default || null,
         ),
+        pdfPaperSize: nullIfSame(
+          data.pdfPaperSize,
+          reactiveResume.pdfPaperSize.default,
+        ),
         ...(dirtyFields.rxresumeBaseResumeId
           ? { rxresumeBaseResumeId: normalizeString(data.rxresumeBaseResumeId) }
           : {}),
@@ -1274,6 +1217,10 @@ export const SettingsPage: React.FC = () => {
         renderMarkdownInJobDescriptions: nullIfSame(
           data.renderMarkdownInJobDescriptions,
           display.renderMarkdownInJobDescriptions.default,
+        ),
+        autoTailorOnManualImport: nullIfSame(
+          data.autoTailorOnManualImport,
+          display.autoTailorOnManualImport.default,
         ),
         chatStyleTone: normalizeString(data.chatStyleTone),
         chatStyleFormality: normalizeString(data.chatStyleFormality),
@@ -1323,10 +1270,6 @@ export const SettingsPage: React.FC = () => {
             ? null
             : normalized;
         })(),
-        scoringInstructions: nullIfSame(
-          normalizeString(data.scoringInstructions),
-          scoring.scoringInstructions.default,
-        ),
         ghostwriterSystemPromptTemplate: nullIfSame(
           normalizeString(data.ghostwriterSystemPromptTemplate),
           promptTemplates.ghostwriterSystemPromptTemplate.default,
@@ -1338,6 +1281,42 @@ export const SettingsPage: React.FC = () => {
         scoringPromptTemplate: nullIfSame(
           normalizeString(data.scoringPromptTemplate),
           promptTemplates.scoringPromptTemplate.default,
+        ),
+        investigatorSummarySystemPromptTemplate: nullIfSame(
+          normalizeString(data.investigatorSummarySystemPromptTemplate),
+          investigator.systemPromptTemplate.default,
+        ),
+        investigatorSummarySourceLimit: nullIfSame(
+          data.investigatorSummarySourceLimit,
+          investigator.summarySourceLimit.default,
+        ),
+        investigatorSummaryExcerptMaxChars: nullIfSame(
+          data.investigatorSummaryExcerptMaxChars,
+          investigator.excerptMaxChars.default,
+        ),
+        webSearchProviders: (() => {
+          const normalized = normalizeWebSearchProviders(
+            data.webSearchProviders,
+          );
+          return stringArraysEqual(normalized, webSearch.providers.default)
+            ? null
+            : normalized;
+        })(),
+        webSearchResultLimit: nullIfSame(
+          data.webSearchResultLimit,
+          webSearch.resultLimit.default,
+        ),
+        webSearchMarket: nullIfSame(
+          normalizeString(data.webSearchMarket),
+          webSearch.market.default,
+        ),
+        webSearchBingEndpoint: nullIfSame(
+          normalizeString(data.webSearchBingEndpoint),
+          webSearch.bingEndpoint.default,
+        ),
+        webSearchSearxngBaseUrl: nullIfSame(
+          normalizeString(data.webSearchSearxngBaseUrl),
+          webSearch.searxngBaseUrl.default,
         ),
         ...envPayload,
       };
@@ -1481,7 +1460,7 @@ export const SettingsPage: React.FC = () => {
     try {
       setIsSaving(true);
       const updated = await updateSettingsMutation.mutateAsync(
-        NULL_SETTINGS_PAYLOAD,
+        getResetSettingsPayload(canEditLlmSettings),
       );
       setSettings(updated);
       reset(mapSettingsToForm(updated));
@@ -1499,16 +1478,49 @@ export const SettingsPage: React.FC = () => {
     toast.success("Discarded unsaved changes");
   };
 
-  const filteredNavGroups = useMemo(
+  const visibleNavGroups = useMemo(
     () =>
       SETTINGS_NAV_GROUPS.map((group) => ({
         ...group,
-        items: group.items.filter((item) =>
-          matchesSettingsSearch(settingsSearch, item),
+        items: group.items.filter(
+          (item) =>
+            (item.id !== "billing" || isHostedMode) &&
+            (canEditLlmSettings || item.id !== "model"),
         ),
       })).filter((group) => group.items.length > 0),
-    [settingsSearch],
+    [canEditLlmSettings, isHostedMode],
   );
+
+  const filteredNavGroups = useMemo(
+    () =>
+      visibleNavGroups
+        .map((group) => ({
+          ...group,
+          items: group.items.filter((item) =>
+            matchesSettingsSearch(settingsSearch, item),
+          ),
+        }))
+        .filter((group) => group.items.length > 0),
+    [settingsSearch, visibleNavGroups],
+  );
+
+  useEffect(() => {
+    const hash = location.hash.replace(/^#/, "");
+    const allSectionIds = visibleNavGroups.flatMap((g) =>
+      g.items.map((i) => i.id),
+    );
+    if (hash && allSectionIds.includes(hash as SettingsSectionId)) {
+      setActiveSection(hash as SettingsSectionId);
+      const parentGroup = visibleNavGroups.find((g) =>
+        g.items.some((i) => i.id === hash),
+      );
+      if (parentGroup) {
+        setOpenGroups((prev) =>
+          prev.includes(parentGroup.id) ? prev : [...prev, parentGroup.id],
+        );
+      }
+    }
+  }, [location.hash, visibleNavGroups]);
 
   const visibleSectionIds = useMemo(
     () =>
@@ -1523,14 +1535,16 @@ export const SettingsPage: React.FC = () => {
     }
   }, [activeSection, visibleSectionIds]);
 
+  const firstVisibleGroup = visibleNavGroups[0] ?? SETTINGS_NAV_GROUPS[0];
+  const firstVisibleSection = firstVisibleGroup.items[0];
   const activeSectionMeta =
-    SETTINGS_NAV_GROUPS.flatMap((group) => group.items).find(
-      (item) => item.id === activeSection,
-    ) ?? SETTINGS_NAV_GROUPS[0].items[0];
+    visibleNavGroups
+      .flatMap((group) => group.items)
+      .find((item) => item.id === activeSection) ?? firstVisibleSection;
   const activeGroup =
-    SETTINGS_NAV_GROUPS.find((group) =>
+    visibleNavGroups.find((group) =>
       group.items.some((item) => item.id === activeSection),
-    ) ?? SETTINGS_NAV_GROUPS[0];
+    ) ?? firstVisibleGroup;
 
   const sectionHasDirtyState = (sectionId: SettingsSectionId) =>
     SECTION_FIELD_MAP[sectionId].some((field) => Boolean(dirtyFields[field]));
@@ -1551,6 +1565,16 @@ export const SettingsPage: React.FC = () => {
     }
 
     switch (sectionId) {
+      case "billing":
+        return billingQuery.data
+          ? {
+              label: billingQuery.data.plan === "pro" ? "Pro" : "Free",
+              variant:
+                billingQuery.data.plan === "pro"
+                  ? ("outline" as const)
+                  : ("secondary" as const),
+            }
+          : null;
       case "model":
         return model.llmProvider
           ? { label: "Configured", variant: "outline" as const }
@@ -1570,8 +1594,7 @@ export const SettingsPage: React.FC = () => {
           : { label: "Using defaults", variant: "secondary" as const };
       case "scoring":
         return scoring.autoSkipScoreThreshold.effective != null ||
-          scoring.blockedCompanyKeywords.effective.length > 0 ||
-          scoring.scoringInstructions.effective
+          scoring.blockedCompanyKeywords.effective.length > 0
           ? { label: "Customized", variant: "outline" as const }
           : { label: "Default rules", variant: "secondary" as const };
       case "reactive-resume":
@@ -1582,12 +1605,18 @@ export const SettingsPage: React.FC = () => {
         return pipelineWebhook.effective || jobCompleteWebhook.effective
           ? { label: "Configured", variant: "outline" as const }
           : { label: "Optional", variant: "secondary" as const };
+      case "web-search":
+        return webSearch.providers.effective.length > 0
+          ? { label: "Configured", variant: "outline" as const }
+          : { label: "Disabled", variant: "secondary" as const };
       case "tracer-links":
         return tracerReadiness?.status === "ready"
           ? { label: "Ready", variant: "outline" as const }
           : tracerReadiness
             ? { label: "Check required", variant: "secondary" as const }
             : { label: "Not configured", variant: "secondary" as const };
+      case "logs":
+        return { label: "Live", variant: "secondary" as const };
       case "environment":
         return envSettings.readable.ukvisajobsEmail ||
           envSettings.readable.adzunaAppId
@@ -1614,13 +1643,26 @@ export const SettingsPage: React.FC = () => {
   };
 
   const selectedSectionBadge = getSectionBadge(activeSection);
-  const dirtySectionCount = SETTINGS_NAV_GROUPS.flatMap(
-    (group) => group.items,
-  ).filter((item) => sectionHasDirtyState(item.id)).length;
+  const dirtySectionCount = visibleNavGroups
+    .flatMap((group) => group.items)
+    .filter((item) => sectionHasDirtyState(item.id)).length;
   const activeSectionIsDirty = sectionHasDirtyState(activeSection);
+  const showSettingsActions =
+    activeSection !== "logs" && activeSection !== "billing";
 
   let activeSectionContent: React.ReactNode;
   switch (activeSection) {
+    case "billing":
+      activeSectionContent = (
+        <BillingSettingsSection
+          status={billingQuery.data}
+          isLoading={billingQuery.isLoading}
+          isBusy={isBillingBusy}
+          onUpgrade={() => void openStripe(api.createBillingCheckout)}
+          onManage={() => void openStripe(api.createBillingPortal)}
+        />
+      );
+      break;
     case "model":
       activeSectionContent = (
         <ModelSettingsSection
@@ -1645,6 +1687,16 @@ export const SettingsPage: React.FC = () => {
       activeSectionContent = (
         <PromptTemplatesSection
           values={promptTemplates}
+          isLoading={isLoading}
+          isSaving={isSaving}
+          layoutMode="panel"
+        />
+      );
+      break;
+    case "investigator":
+      activeSectionContent = (
+        <InvestigatorSettingsSection
+          values={investigator}
           isLoading={isLoading}
           isSaving={isSaving}
           layoutMode="panel"
@@ -1683,6 +1735,16 @@ export const SettingsPage: React.FC = () => {
         />
       );
       break;
+    case "web-search":
+      activeSectionContent = (
+        <WebSearchSettingsSection
+          values={webSearch}
+          isLoading={isLoading}
+          isSaving={isSaving}
+          layoutMode="panel"
+        />
+      );
+      break;
     case "webhooks":
       activeSectionContent = (
         <WebhooksSection
@@ -1705,6 +1767,9 @@ export const SettingsPage: React.FC = () => {
           layoutMode="panel"
         />
       );
+      break;
+    case "logs":
+      activeSectionContent = <LogSettingsSection layoutMode="panel" />;
       break;
     case "environment":
       activeSectionContent = (
@@ -1758,7 +1823,11 @@ export const SettingsPage: React.FC = () => {
           statusesToClear={statusesToClear}
           toggleStatusToClear={toggleStatusToClear}
           handleClearByStatuses={handleClearByStatuses}
-          handleClearDatabase={handleClearDatabase}
+          handleClearDatabase={
+            currentUserQuery.data?.isSystemAdmin
+              ? handleClearDatabase
+              : undefined
+          }
           handleClearByScore={handleClearByScore}
           isLoading={isLoading}
           isSaving={isSaving}
@@ -1806,39 +1875,41 @@ export const SettingsPage: React.FC = () => {
                 : null
             }
             actions={
-              <>
-                {activeSectionIsDirty ? (
+              showSettingsActions ? (
+                <>
+                  {activeSectionIsDirty ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="whitespace-nowrap"
+                      onClick={handleDiscardChanges}
+                      disabled={isLoading || isSaving || !isDirty}
+                    >
+                      Discard changes
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="outline"
                     className="whitespace-nowrap"
-                    onClick={handleDiscardChanges}
-                    disabled={isLoading || isSaving || !isDirty}
+                    onClick={handleReset}
+                    disabled={isLoading || isSaving || !settings}
                   >
-                    Discard changes
+                    Reset to defaults
                   </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="whitespace-nowrap"
-                  onClick={handleReset}
-                  disabled={isLoading || isSaving || !settings}
-                >
-                  Reset to defaults
-                </Button>
-                <Button
-                  type="button"
-                  className="whitespace-nowrap"
-                  onClick={handleSubmit(onSave)}
-                  disabled={isLoading || isSaving || !canSave}
-                >
-                  {isSaving ? "Saving..." : "Save changes"}
-                </Button>
-              </>
+                  <Button
+                    type="button"
+                    className="whitespace-nowrap"
+                    onClick={handleSubmit(onSave)}
+                    disabled={isLoading || isSaving || !canSave}
+                  >
+                    {isSaving ? "Saving..." : "Save changes"}
+                  </Button>
+                </>
+              ) : null
             }
             footer={
-              Object.keys(errors).length > 0 ? (
+              showSettingsActions && Object.keys(errors).length > 0 ? (
                 <div className="rounded-xl border border-destructive/30 bg-destructive/[0.03] px-4 py-3 text-sm text-destructive">
                   Please fix the highlighted errors before saving.
                 </div>

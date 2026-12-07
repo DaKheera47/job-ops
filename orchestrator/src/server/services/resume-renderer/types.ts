@@ -1,4 +1,8 @@
-import type { ChatStyleManualLanguage, TypstTheme } from "@shared/types";
+import type {
+  ChatStyleManualLanguage,
+  PdfPaperSize,
+  TypstTheme,
+} from "@shared/types";
 
 export interface LatexResumeContactItem {
   text: string;
@@ -140,6 +144,7 @@ export interface RenderResumePdfArgs {
   jobId: string;
   typstTheme?: TypstTheme;
   typstStyleOverrides?: LatexResumeStyleOverrides;
+  paperSize?: PdfPaperSize;
 }
 
 export interface ResumeRenderer {

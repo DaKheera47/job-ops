@@ -2,9 +2,7 @@ import { requestTimeout } from "@infra/errors";
 import { normalizeWhitespace } from "@shared/utils/string";
 import { convert } from "html-to-text";
 import Imap from "imap";
-// @ts-expect-error - mailparser doesn't have complete types
 import type { ParsedMail } from "mailparser";
-// @ts-expect-error - mailparser doesn't have complete types
 import { simpleParser } from "mailparser";
 
 export const IMAP_TIMEOUT_MS = 30_000;

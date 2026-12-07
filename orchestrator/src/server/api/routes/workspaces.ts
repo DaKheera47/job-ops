@@ -1,6 +1,14 @@
-import { badRequest, conflict, forbidden, notFound } from "@infra/errors";
+import {
+  badRequest,
+  conflict,
+  forbidden,
+  notFound,
+  unauthorized,
+} from "@infra/errors";
 import { asyncRoute, fail, ok } from "@infra/http";
 import { getUserId, isSystemAdmin } from "@infra/request-context";
+import { verifyPassword } from "@server/auth/password";
+import { getJobOpsAppConfig } from "@server/config/app-mode";
 import * as authSessionsRepo from "@server/repositories/auth-sessions";
 import * as usersRepo from "@server/repositories/users";
 import { type Request, type Response, Router } from "express";
@@ -25,6 +33,7 @@ const disableUserSchema = z.object({
 
 const changeOwnPasswordSchema = z.object({
   password: z.string().min(8).max(500),
+  currentPassword: z.string().min(1).max(500).optional(),
 });
 
 function requireSystemAdmin(res: Response): boolean {
@@ -41,6 +50,15 @@ function isUsernameConflictError(error: unknown): boolean {
 workspacesRouter.get(
   "/users",
   asyncRoute(async (_req: Request, res: Response) => {
+    if (getJobOpsAppConfig().appMode === "hosted") {
+      fail(
+        res,
+        forbidden(
+          "Workspace user administration is unavailable in hosted mode",
+        ),
+      );
+      return;
+    }
     if (!requireSystemAdmin(res)) return;
     ok(res, { users: await usersRepo.listUsers() });
   }),
@@ -49,6 +67,13 @@ workspacesRouter.get(
 workspacesRouter.post(
   "/users",
   asyncRoute(async (req: Request, res: Response) => {
+    if (getJobOpsAppConfig().appMode === "hosted") {
+      fail(
+        res,
+        forbidden("Hosted users must be created through hosted signup."),
+      );
+      return;
+    }
     if (!requireSystemAdmin(res)) return;
     const parsed = createUserSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -78,6 +103,15 @@ workspacesRouter.post(
 workspacesRouter.patch(
   "/users/:id/disabled",
   asyncRoute(async (req: Request, res: Response) => {
+    if (getJobOpsAppConfig().appMode === "hosted") {
+      fail(
+        res,
+        forbidden(
+          "Workspace user administration is unavailable in hosted mode",
+        ),
+      );
+      return;
+    }
     if (!requireSystemAdmin(res)) return;
     const parsed = disableUserSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -110,6 +144,15 @@ workspacesRouter.patch(
 workspacesRouter.post(
   "/users/:id/reset-password",
   asyncRoute(async (req: Request, res: Response) => {
+    if (getJobOpsAppConfig().appMode === "hosted") {
+      fail(
+        res,
+        forbidden(
+          "Workspace user administration is unavailable in hosted mode",
+        ),
+      );
+      return;
+    }
     if (!requireSystemAdmin(res)) return;
     const parsed = resetPasswordSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -149,6 +192,31 @@ workspacesRouter.post(
     if (!parsed.success) {
       fail(res, badRequest("Invalid request body", parsed.error.flatten()));
       return;
+    }
+
+    const user = await usersRepo.getUserById(userId);
+    if (!user) {
+      fail(res, notFound("User not found"));
+      return;
+    }
+
+    // Accounts that only sign in through an identity provider have nothing to
+    // prove yet, so they set their first password without one.
+    if (user.hasPassword) {
+      if (!parsed.data.currentPassword) {
+        fail(res, badRequest("Current password is required"));
+        return;
+      }
+      const credentials = await usersRepo.getUserForLogin(user.username);
+      const currentPasswordValid = await verifyPassword({
+        password: parsed.data.currentPassword,
+        passwordHash: credentials?.passwordHash ?? null,
+        passwordSalt: credentials?.passwordSalt ?? null,
+      });
+      if (!currentPasswordValid) {
+        fail(res, unauthorized("Current password is incorrect"));
+        return;
+      }
     }
 
     await usersRepo.updateUserPassword({

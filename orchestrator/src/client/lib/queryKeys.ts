@@ -1,6 +1,24 @@
-import type { JobStatus, PostApplicationProvider } from "@shared/types";
+import type {
+  InvestigatorDossierListFilters,
+  JobStatus,
+  PostApplicationProvider,
+} from "@shared/types";
 
 export const queryKeys = {
+  app: {
+    all: ["app"] as const,
+    status: () => [...queryKeys.app.all, "status"] as const,
+  },
+  auth: {
+    all: ["auth"] as const,
+    currentUser: () => [...queryKeys.auth.all, "me"] as const,
+    ssoProviders: () => [...queryKeys.auth.all, "sso-providers"] as const,
+    ssoIdentities: () => [...queryKeys.auth.all, "sso-identities"] as const,
+  },
+  billing: {
+    all: ["billing"] as const,
+    status: () => [...queryKeys.billing.all, "status"] as const,
+  },
   designResume: {
     all: ["design-resume"] as const,
     current: () => [...queryKeys.designResume.all, "current"] as const,
@@ -33,6 +51,10 @@ export const queryKeys = {
     all: ["demo"] as const,
     info: () => [...queryKeys.demo.all, "info"] as const,
   },
+  onboarding: {
+    all: ["onboarding"] as const,
+    status: () => [...queryKeys.onboarding.all, "status"] as const,
+  },
   jobs: {
     all: ["jobs"] as const,
     inProgressBoard: () =>
@@ -55,6 +77,7 @@ export const queryKeys = {
     all: ["pipeline"] as const,
     status: () => [...queryKeys.pipeline.all, "status"] as const,
     runs: () => [...queryKeys.pipeline.all, "runs"] as const,
+    searchPresets: () => [...queryKeys.pipeline.all, "search-presets"] as const,
     runInsights: (id: string) =>
       [...queryKeys.pipeline.all, "run-insights", id] as const,
   },
@@ -127,5 +150,41 @@ export const queryKeys = {
   backups: {
     all: ["backups"] as const,
     list: () => [...queryKeys.backups.all, "list"] as const,
+  },
+  investigator: {
+    all: ["investigator"] as const,
+    dossiers: (filters?: InvestigatorDossierListFilters) =>
+      [...queryKeys.investigator.all, "dossiers", filters ?? {}] as const,
+    dossier: (dossierId: string) =>
+      [...queryKeys.investigator.all, "dossier", dossierId] as const,
+    runs: (dossierId: string) =>
+      [...queryKeys.investigator.all, "runs", dossierId] as const,
+    run: (dossierId: string, runId: string) =>
+      [...queryKeys.investigator.all, "run", dossierId, runId] as const,
+    sources: (dossierId: string) =>
+      [...queryKeys.investigator.all, "sources", dossierId] as const,
+    people: (dossierId: string) =>
+      [...queryKeys.investigator.all, "people", dossierId] as const,
+    salary: (dossierId: string) =>
+      [...queryKeys.investigator.all, "salary", dossierId] as const,
+    summaries: (dossierId: string, opts?: { latestOnly?: boolean }) =>
+      [
+        ...queryKeys.investigator.all,
+        "summaries",
+        dossierId,
+        opts ?? {},
+      ] as const,
+    linkedJobs: (dossierId: string) =>
+      [...queryKeys.investigator.all, "linked-jobs", dossierId] as const,
+    timeline: (
+      dossierId: string,
+      opts?: { limit?: number; before?: number; runId?: string },
+    ) =>
+      [
+        ...queryKeys.investigator.all,
+        "timeline",
+        dossierId,
+        opts ?? {},
+      ] as const,
   },
 } as const;

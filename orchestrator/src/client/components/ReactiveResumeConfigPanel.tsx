@@ -6,8 +6,11 @@ import {
 } from "@client/pages/settings/resume-projects-state";
 import type { ResumeProjectsSettingsInput } from "@shared/settings-schema.js";
 import {
+  PDF_PAPER_SIZE_LABELS,
+  PDF_PAPER_SIZE_VALUES,
   PDF_RENDERER_LABELS,
   PDF_RENDERER_VALUES,
+  type PdfPaperSize,
   type PdfRenderer,
   type ResumeProjectCatalogItem,
   TYPST_THEME_LABELS,
@@ -65,6 +68,9 @@ type ReactiveResumeConfigPanelProps = {
   typstTheme: TypstTheme;
   onTypstThemeChange: (theme: TypstTheme) => void;
   typstThemeError?: string;
+  pdfPaperSize: PdfPaperSize;
+  onPdfPaperSizeChange: (paperSize: PdfPaperSize) => void;
+  pdfPaperSizeError?: string;
   disabled?: boolean;
   hasRxResumeAccess?: boolean;
   showValidationStatus?: boolean;
@@ -129,6 +135,9 @@ export const ReactiveResumeConfigPanel: React.FC<
   typstTheme,
   onTypstThemeChange,
   typstThemeError,
+  pdfPaperSize,
+  onPdfPaperSizeChange,
+  pdfPaperSizeError,
   disabled = false,
   hasRxResumeAccess = false,
   showValidationStatus = false,
@@ -138,8 +147,9 @@ export const ReactiveResumeConfigPanel: React.FC<
   v5,
   projectSelection,
 }) => {
+  const hasProjectCatalog = Boolean(projectSelection?.projects.length);
   const canShowProjectSelection = Boolean(
-    projectSelection && hasRxResumeAccess,
+    projectSelection && (hasRxResumeAccess || hasProjectCatalog),
   );
   const selectedValidationStatus = validationStatus;
   const showInlineValidationAlert = Boolean(
@@ -157,6 +167,13 @@ export const ReactiveResumeConfigPanel: React.FC<
     latex:
       "LaTeX renders PDFs locally with Jake's template and requires tectonic on the JobOps host.",
     typst: "Typst renders PDFs locally and supports selectable resume themes.",
+  };
+
+  const rendererDefaultPaperSizeText: Record<PdfRenderer, string> = {
+    rxresume:
+      "Renderer default keeps the page format saved on the resume itself. Free-form resumes always stay continuous.",
+    latex: "Renderer default is US Letter for the LaTeX template.",
+    typst: "Renderer default is A4 for Typst themes.",
   };
 
   return (
@@ -229,6 +246,34 @@ export const ReactiveResumeConfigPanel: React.FC<
         </div>
       ) : null}
 
+      <div className="space-y-2">
+        <label htmlFor="pdfPaperSize" className="text-sm font-medium">
+          Paper size
+        </label>
+        <Select
+          value={pdfPaperSize}
+          onValueChange={(value) => onPdfPaperSizeChange(value as PdfPaperSize)}
+          disabled={disabled}
+        >
+          <SelectTrigger id="pdfPaperSize">
+            <SelectValue placeholder="Choose paper size" />
+          </SelectTrigger>
+          <SelectContent>
+            {PDF_PAPER_SIZE_VALUES.map((value) => (
+              <SelectItem key={value} value={value}>
+                {PDF_PAPER_SIZE_LABELS[value]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {pdfPaperSizeError ? (
+          <p className="text-xs text-destructive">{pdfPaperSizeError}</p>
+        ) : null}
+        <p className="text-xs text-muted-foreground">
+          {rendererDefaultPaperSizeText[pdfRenderer]}
+        </p>
+      </div>
+
       {showValidationStatus && selectedValidationStatus ? (
         <div className="flex flex-wrap items-center gap-2 text-xs w-full justify-between">
           {renderStatusPill("v5 status", selectedValidationStatus)}
@@ -297,21 +342,34 @@ export const ReactiveResumeConfigPanel: React.FC<
 
           {!canShowProjectSelection ? (
             <div className="rounded-md border border-dashed border-muted-foreground/40 bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-              Connect Reactive Resume and choose a template resume to configure
-              resume projects.
+              No resume projects were found. Add projects to your active resume
+              to configure automatic project selection.
             </div>
           ) : (
             <div className="space-y-4">
-              <BaseResumeSelection
-                value={projectSelection.baseResumeId}
-                onValueChange={projectSelection.onBaseResumeIdChange}
-                hasRxResumeAccess={hasRxResumeAccess}
-                disabled={projectSelection.disabled}
-              />
+              {hasRxResumeAccess ? (
+                <BaseResumeSelection
+                  value={projectSelection.baseResumeId}
+                  onValueChange={projectSelection.onBaseResumeIdChange}
+                  hasRxResumeAccess={hasRxResumeAccess}
+                  disabled={projectSelection.disabled}
+                />
+              ) : null}
 
-              {!projectSelection.baseResumeId ? (
+              {projectSelection.isProjectsLoading ? (
+                <div className="rounded-md border border-dashed border-muted-foreground/40 bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
+                  Loading resume projects...
+                </div>
+              ) : hasRxResumeAccess &&
+                !projectSelection.baseResumeId &&
+                !hasProjectCatalog ? (
                 <div className="rounded-md border border-dashed border-muted-foreground/40 bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
                   Choose a PDF to configure resume projects.
+                </div>
+              ) : !hasProjectCatalog ? (
+                <div className="rounded-md border border-dashed border-muted-foreground/40 bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
+                  No resume projects were found. Add projects to your active
+                  resume to configure automatic project selection.
                 </div>
               ) : (
                 <>
@@ -361,10 +419,10 @@ export const ReactiveResumeConfigPanel: React.FC<
                           Visible in template
                         </TableHead>
                         <TableHead className="text-xs whitespace-wrap sm:whitespace-nowrap">
-                          Must Include
+                          Must include
                         </TableHead>
                         <TableHead className="text-xs whitespace-wrap sm:whitespace-nowrap">
-                          AI selectable
+                          AI can select
                         </TableHead>
                       </TableRow>
                     </TableHeader>

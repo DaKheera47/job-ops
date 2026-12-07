@@ -336,6 +336,36 @@ describe("normalizeResumeJsonToLatexDocument", () => {
     });
   });
 
+  it("preserves configured core section ordering", () => {
+    const document = normalizeResumeJsonToLatexDocument({
+      basics: { name: "Jane Doe" },
+      metadata: {
+        layout: {
+          pages: [
+            {
+              main: ["skills", "projects", "experience", "projects"],
+            },
+          ],
+        },
+      },
+    });
+
+    expect(document.sectionOrder).toEqual([
+      "skills",
+      "projects",
+      "experience",
+      "profiles",
+      "education",
+      "languages",
+      "interests",
+      "awards",
+      "certifications",
+      "publications",
+      "volunteer",
+      "references",
+    ]);
+  });
+
   it("preserves basic formatting tags and strips other HTML tags", () => {
     const document = normalizeResumeJsonToLatexDocument({
       basics: { name: "Jane Doe" },

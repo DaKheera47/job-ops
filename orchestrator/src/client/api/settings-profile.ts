@@ -9,14 +9,34 @@ import type {
   DesignResumePatchRequest,
   DesignResumePdfResponse,
   DesignResumeStatusResponse,
+  OnboardingStatusResponse,
   ProfileStatusResponse,
   ResumeProfile,
   ResumeProjectCatalogItem,
   SearchTermsSuggestionResponse,
   ValidationResult,
 } from "@shared/types";
+import { subscribeToEventSource } from "../lib/sse";
 import type { CodexAuthStatusResponse } from "./auth";
 import { fetchApi, fetchBlobApi, normalizeApiPath } from "./core";
+
+export type SettingsLogEntry = {
+  id: number;
+  ts: string;
+  level: "debug" | "info" | "warn" | "error";
+  line: string;
+  tenantId: string | null;
+};
+
+export type SettingsLogStreamEvent =
+  | {
+      type: "snapshot";
+      entries: SettingsLogEntry[];
+    }
+  | {
+      type: "log";
+      entry: SettingsLogEntry;
+    };
 
 let settingsPromise: Promise<AppSettings> | null = null;
 
@@ -121,6 +141,12 @@ export async function deleteDesignResumePicture(input?: {
   });
 }
 
+export async function getDesignResumeAssetContentBlob(
+  assetUrl: string,
+): Promise<Blob> {
+  return fetchBlobApi(normalizeApiPath(assetUrl), { cache: "no-store" });
+}
+
 export async function exportDesignResume(): Promise<DesignResumeExportResponse> {
   return fetchApi<DesignResumeExportResponse>("/design-resume/export");
 }
@@ -168,6 +194,57 @@ export async function validateLlm(input: {
   apiKey?: string;
 }): Promise<ValidationResult> {
   return fetchApi<ValidationResult>("/onboarding/validate/llm", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getOnboardingStatus(): Promise<OnboardingStatusResponse> {
+  return fetchApi<OnboardingStatusResponse>("/onboarding/status");
+}
+
+export async function saveOnboardingModel(input: {
+  provider?: string | null;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  model?: string | null;
+}): Promise<OnboardingStatusResponse> {
+  return fetchApi<OnboardingStatusResponse>("/onboarding/actions/model", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function saveOnboardingProfile(input: {
+  country?: string | null;
+  cities: string[];
+  workplaceTypes: Array<"remote" | "hybrid" | "onsite">;
+  requiresVisaSponsorship: boolean;
+}): Promise<OnboardingStatusResponse> {
+  return fetchApi<OnboardingStatusResponse>("/onboarding/actions/profile", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function confirmOnboardingResume(
+  source: string,
+): Promise<OnboardingStatusResponse> {
+  return fetchApi<OnboardingStatusResponse>(
+    "/onboarding/actions/resume/confirm",
+    {
+      method: "POST",
+      body: JSON.stringify({ source }),
+    },
+  );
+}
+
+export async function saveOnboardingRxResume(input: {
+  apiKey?: string | null;
+  baseUrl?: string | null;
+  rxresumeBaseResumeId?: string | null;
+}): Promise<OnboardingStatusResponse> {
+  return fetchApi<OnboardingStatusResponse>("/onboarding/actions/rxresume", {
     method: "POST",
     body: JSON.stringify(input),
   });
@@ -255,4 +332,15 @@ export async function getRxResumeProjects(
     { signal },
   );
   return data.projects;
+}
+
+export function subscribeToSettingsLogStream(handlers: {
+  onOpen?: () => void;
+  onMessage: (payload: SettingsLogStreamEvent) => void;
+  onError?: () => void;
+}): () => void {
+  return subscribeToEventSource<SettingsLogStreamEvent>(
+    "/api/settings/logs/stream",
+    handlers,
+  );
 }

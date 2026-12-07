@@ -7,10 +7,16 @@ import { existsSync } from "node:fs";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { AppError, type AppErrorCode, notFound } from "@infra/errors";
 import { logger } from "@infra/logger";
+import { getJobOpsAppConfig } from "@server/config/app-mode";
 import { getSetting } from "@server/repositories/settings";
 import { getJobOpsPublicAvailability } from "@server/services/tracer-links";
+import { safePdfFileName } from "@shared/filename-sanitizer";
 import { settingsRegistry } from "@shared/settings-registry";
-import type { DesignResumePdfResponse, PdfRenderer } from "@shared/types";
+import type {
+  DesignResumePdfResponse,
+  PdfPaperSize,
+  PdfRenderer,
+} from "@shared/types";
 import { getCurrentDesignResume } from "./design-resume";
 import { resolveWritingOutputLanguageForResumeJson } from "./output-language";
 import {
@@ -36,6 +42,7 @@ import {
   mergeReactiveResumeV5Content,
   prepareReactiveResumeV5DocumentForExternalUse,
 } from "./rxresume/document";
+import { applyPdfPaperSizeToResumeData } from "./rxresume/paper-size";
 import { parseV5ResumeData } from "./rxresume/schema/v5";
 import { getWritingStyle } from "./writing-style";
 
@@ -65,20 +72,19 @@ async function ensureOutputDir(): Promise<void> {
   }
 }
 
-function sanitizePdfFileName(value: string): string {
-  const base = value
-    .trim()
-    .replace(/\.pdf$/i, "")
-    .replace(/[^a-z0-9._-]+/gi, "_")
-    .replace(/^_+|_+$/g, "");
-  return `${base || "Design_Resume"}.pdf`;
-}
-
 async function resolvePdfRenderer(): Promise<PdfRenderer> {
   const storedValue = await getSetting("pdfRenderer");
   return (
     settingsRegistry.pdfRenderer.parse(storedValue ?? undefined) ??
     settingsRegistry.pdfRenderer.default()
+  );
+}
+
+async function resolvePdfPaperSize(): Promise<PdfPaperSize> {
+  const storedValue = await getSetting("pdfPaperSize");
+  return (
+    settingsRegistry.pdfPaperSize.parse(storedValue ?? undefined) ??
+    settingsRegistry.pdfPaperSize.default()
   );
 }
 
@@ -176,11 +182,15 @@ async function resolveTypstStyleOverrides(): Promise<
   };
 }
 
-async function resolveLocalResumeLanguage(resumeJson: Record<string, unknown>) {
+async function resolveLocalResumeLanguage(
+  resumeJson: Record<string, unknown>,
+  jobDescription?: string | null,
+) {
   const writingStyle = await getWritingStyle();
   return resolveWritingOutputLanguageForResumeJson({
     style: writingStyle,
     resumeJson,
+    jobDescription,
   }).language;
 }
 
@@ -240,17 +250,21 @@ async function renderRxResumePdf(args: {
   jobId: string;
   name?: string;
   requestOrigin?: string | null;
+  paperSize: PdfPaperSize;
 }): Promise<void> {
   const { preparedResume, outputPath, jobId } = args;
   let importedResumeId: string | null = null;
-  const importData = prepareReactiveResumeV5DocumentForExternalUse(
-    await stripPictureWhenJobOpsIsNotHosted({
-      data: preparedResume.data,
-      requestOrigin: args.requestOrigin ?? null,
-    }),
-    {
-      requestOrigin: args.requestOrigin ?? null,
-    },
+  const importData = applyPdfPaperSizeToResumeData(
+    prepareReactiveResumeV5DocumentForExternalUse(
+      await stripPictureWhenJobOpsIsNotHosted({
+        data: preparedResume.data,
+        requestOrigin: args.requestOrigin ?? null,
+      }),
+      {
+        requestOrigin: args.requestOrigin ?? null,
+      },
+    ),
+    args.paperSize,
   );
 
   try {
@@ -470,9 +484,10 @@ export async function generatePdf(
     }
 
     const outputPath = getTenantJobPdfPath(jobId);
+    const paperSize = await resolvePdfPaperSize();
     if (renderer !== "rxresume") {
       const [language, typstTheme, typstStyleOverrides] = await Promise.all([
-        resolveLocalResumeLanguage(preparedResume.data),
+        resolveLocalResumeLanguage(preparedResume.data, jobDescription),
         renderer === "typst" ? resolveTypstTheme() : Promise.resolve(undefined),
         renderer === "typst"
           ? resolveTypstStyleOverrides()
@@ -486,6 +501,7 @@ export async function generatePdf(
         renderer,
         typstTheme,
         typstStyleOverrides,
+        paperSize,
       });
     } else {
       await renderRxResumePdf({
@@ -493,6 +509,7 @@ export async function generatePdf(
         outputPath,
         jobId,
         requestOrigin: options?.requestOrigin ?? null,
+        paperSize,
       });
     }
 
@@ -512,6 +529,19 @@ export async function generatePdf(
 export async function generateDesignResumePdf(options?: {
   requestOrigin?: string | null;
 }): Promise<DesignResumePdfResponse> {
+  if (getJobOpsAppConfig().appMode !== "hosted") {
+    return generateDesignResumePdfImpl(options);
+  }
+  const { withHostedUsageReservation } = await import("./hosted-usage");
+  return withHostedUsageReservation({ action: "pdf_export" }, async () => ({
+    result: await generateDesignResumePdfImpl(options),
+    usedUnits: 1,
+  }));
+}
+
+async function generateDesignResumePdfImpl(options?: {
+  requestOrigin?: string | null;
+}): Promise<DesignResumePdfResponse> {
   const renderer = await resolvePdfRenderer();
   const designResume = await resolveDesignResumeForRenderer({
     renderer,
@@ -527,6 +557,10 @@ export async function generateDesignResumePdf(options?: {
   };
 
   await ensureOutputDir();
+  const [language, paperSize] = await Promise.all([
+    resolveLocalResumeLanguage(designResume.data),
+    resolvePdfPaperSize(),
+  ]);
 
   logger.info("Generating Design Resume PDF", {
     renderer,
@@ -534,8 +568,7 @@ export async function generateDesignResumePdf(options?: {
   });
 
   if (renderer !== "rxresume") {
-    const [language, typstTheme, typstStyleOverrides] = await Promise.all([
-      resolveLocalResumeLanguage(designResume.data),
+    const [typstTheme, typstStyleOverrides] = await Promise.all([
       renderer === "typst" ? resolveTypstTheme() : Promise.resolve(undefined),
       renderer === "typst"
         ? resolveTypstStyleOverrides()
@@ -549,6 +582,7 @@ export async function generateDesignResumePdf(options?: {
       renderer,
       typstTheme,
       typstStyleOverrides,
+      paperSize,
     });
   } else {
     await renderRxResumePdf({
@@ -557,11 +591,15 @@ export async function generateDesignResumePdf(options?: {
       jobId: "design-resume",
       name: designResume.title,
       requestOrigin: options?.requestOrigin ?? null,
+      paperSize,
     });
   }
 
   return {
-    fileName: sanitizePdfFileName(designResume.title),
+    fileName: safePdfFileName(designResume.title, {
+      fallbackBase: "Design_Resume",
+      language,
+    }),
     pdfUrl: `/api/design-resume/pdf?v=${encodeURIComponent(generatedAt)}`,
     generatedAt,
   };

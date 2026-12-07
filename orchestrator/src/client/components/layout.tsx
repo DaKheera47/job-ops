@@ -2,7 +2,8 @@
  * Shared layout components for consistent page structure.
  */
 
-import { logout } from "@client/api";
+import { getAppStatus, logout } from "@client/api";
+import { useQuery } from "@tanstack/react-query";
 import {
   ExternalLink,
   LogOut,
@@ -10,8 +11,7 @@ import {
   Menu,
   UserRound,
 } from "lucide-react";
-import type React from "react";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,20 +30,41 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useVersionCheck } from "../hooks/useVersionCheck";
+import { queryKeys } from "../lib/queryKeys";
 import {
   loadRememberedAuthUsers,
   type RememberedAuthUser,
 } from "../lib/remembered-auth-users";
 import { isNavActive, NAV_LINKS } from "./navigation";
 import { StatusBadgeIndicator } from "./StatusIndicator";
+import { Tip } from "./Tip";
+
+export const AppModeContext = React.createContext({
+  appMode: "local" as "local" | "hosted",
+  isPending: false,
+});
+
+export const AppModeProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const appStatusQuery = useQuery({
+    queryKey: queryKeys.app.status(),
+    queryFn: getAppStatus,
+  });
+
+  return (
+    <AppModeContext.Provider
+      value={{
+        appMode: appStatusQuery.data?.appMode ?? "local",
+        isPending: appStatusQuery.isPending,
+      }}
+    >
+      {children}
+    </AppModeContext.Provider>
+  );
+};
 
 const buildSignInPath = (username: string, nextPath: string): string => {
   const params = new URLSearchParams();
@@ -94,6 +115,11 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   const navOpen = controlledNavOpen ?? internalNavOpen;
   const setNavOpen = onNavOpenChange ?? setInternalNavOpen;
   const { version, updateAvailable } = useVersionCheck();
+  const { appMode } = React.useContext(AppModeContext);
+  const navLinks =
+    appMode === "hosted"
+      ? NAV_LINKS.filter(({ to }) => to !== "/tracking-inbox")
+      : NAV_LINKS;
 
   useEffect(() => {
     if (navOpen) {
@@ -137,7 +163,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
                 <SheetTitle>JobOps</SheetTitle>
               </SheetHeader>
               <nav className="mt-6 flex flex-col gap-2">
-                {NAV_LINKS.map(({ to, label, icon: NavIcon, activePaths }) => (
+                {navLinks.map(({ to, label, icon: NavIcon, activePaths }) => (
                   <button
                     key={to}
                     type="button"
@@ -209,41 +235,34 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
                   </DropdownMenu>
                 </div>
                 {showVersionFooter && (
-                  <TooltipProvider>
-                    <div className="flex flex-col items-start gap-2">
-                      <a
-                        href="https://github.com/DaKheera47/job-ops/releases"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        <span className="truncate">Version {version}</span>
-                        {updateAvailable && (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className="h-2 w-2 shrink-0 cursor-pointer rounded-full bg-emerald-500" />
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              <p>Update available</p>
-                            </TooltipContent>
-                          </Tooltip>
-                        )}
-                      </a>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setNavOpen(false);
-                          window.open("/docs", "_blank", "noopener,noreferrer");
-                        }}
-                        className="h-7 gap-1.5 px-2 text-xs"
-                      >
-                        <span>Documentation</span>
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </TooltipProvider>
+                  <div className="flex flex-col items-start gap-2">
+                    <a
+                      href="https://github.com/DaKheera47/job-ops/releases"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      <span className="truncate">Version {version}</span>
+                      {updateAvailable && (
+                        <Tip asChild content={<p>Update available</p>}>
+                          <span className="h-2 w-2 shrink-0 cursor-pointer rounded-full bg-emerald-500" />
+                        </Tip>
+                      )}
+                    </a>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setNavOpen(false);
+                        window.open("/docs", "_blank", "noopener,noreferrer");
+                      }}
+                      className="h-7 gap-1.5 px-2 text-xs"
+                    >
+                      <span>Documentation</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
                 )}
               </div>
             </SheetContent>

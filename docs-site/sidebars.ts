@@ -11,6 +11,7 @@ const sidebars: SidebarsConfig = {
         "getting-started/gmail-oauth-setup",
         "getting-started/o365-oauth-setup",
         "getting-started/imap-setup",
+        "getting-started/sso-setup",
       ],
     },
     {
@@ -41,6 +42,7 @@ const sidebars: SidebarsConfig = {
         "features/visa-sponsors",
         "features/tracer-links",
         "features/watchlist",
+        "features/investigator",
       ],
     },
     {
@@ -57,6 +59,8 @@ const sidebars: SidebarsConfig = {
         "extractors/golang-jobs",
         "extractors/jobindex",
         "extractors/seek",
+        "extractors/freehire",
+        "extractors/eurojobs",
         "extractors/manual",
         "extractors/ukvisajobs",
       ],
@@ -69,6 +73,7 @@ const sidebars: SidebarsConfig = {
         "getting-started/gmail-oauth-setup",
         "getting-started/o365-oauth-setup",
         "getting-started/imap-setup",
+        "getting-started/sso-setup",
         "getting-started/database-backups",
         "troubleshooting/common-problems",
       ],

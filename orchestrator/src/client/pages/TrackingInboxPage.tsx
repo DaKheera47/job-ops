@@ -240,7 +240,7 @@ export const TrackingInboxPage: React.FC = () => {
 
   const waitForOauthResult = useCallback(
     (
-      providerKey: PostApplicationProvider,
+      providerKey: OauthCapableProvider,
       expectedState: string,
       popup: Window,
     ): Promise<{ code?: string; error?: string }> => {
@@ -778,8 +778,8 @@ export const TrackingInboxPage: React.FC = () => {
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
-              Gmail and O365 connect via OAuth popup. IMAP is not yet
-              implemented.
+              Gmail and O365 connect via OAuth popup. IMAP uses direct
+              credentials entered via the Connect dialog.
             </p>
 
             <div className="grid gap-3 md:grid-cols-4">

@@ -1,7 +1,9 @@
 import { logger } from "@infra/logger";
 import { getOriginalEnvValue } from "@server/services/envSettings";
+import { resolveLlmApiKey } from "@server/services/llm/credentials";
 import { mapGlmProviderAlias } from "@shared/settings-registry";
 import { toStringOrNull } from "@shared/utils/type-conversion";
+import { ClaudeCliClient } from "./claude-cli/client";
 import { CodexClient } from "./codex/client";
 import { GeminiCliClient } from "./gemini-cli/client";
 import {
@@ -9,8 +11,14 @@ import {
   getOrderedModes,
   rememberSuccessfulMode,
 } from "./policies/mode-selection";
-import { getRetryDelayMs, shouldRetryAttempt } from "./policies/retry-policy";
+import {
+  EMPTY_RESPONSE_ERROR,
+  getRetryDelayMs,
+  parseRetryAfterMs,
+  shouldRetryAttempt,
+} from "./policies/retry-policy";
 import { strategies } from "./providers";
+import { normalizeLiteLlmBaseUrl } from "./providers/litellm";
 import type {
   JsonSchemaDefinition,
   LlmApiError,
@@ -34,14 +42,18 @@ export class LlmService {
   private readonly provider: LlmProvider;
   private readonly baseUrl: string;
   private readonly apiKey: string | null;
+  private readonly allowCliProviders: boolean;
   private readonly strategy: (typeof strategies)[LlmProvider];
   private readonly codexClient: CodexClient;
   private readonly geminiCliClient: GeminiCliClient;
+  private readonly claudeCliClient: ClaudeCliClient;
 
   constructor(options: LlmServiceOptions = {}) {
     const normalizedBaseUrl =
       toStringOrNull(options.baseUrl) ||
-      toStringOrNull(getOriginalEnvValue("LLM_BASE_URL")) ||
+      (options.allowEnvironmentCredentials === false
+        ? null
+        : toStringOrNull(getOriginalEnvValue("LLM_BASE_URL"))) ||
       null;
     const resolvedProvider = normalizeProvider(
       options.provider ?? getOriginalEnvValue("LLM_PROVIDER") ?? null,
@@ -49,46 +61,57 @@ export class LlmService {
     );
 
     const strategy = strategies[resolvedProvider];
-    const baseUrl = normalizedBaseUrl || strategy.defaultBaseUrl;
+    const baseUrl = providerUsesConfiguredBaseUrl(resolvedProvider)
+      ? normalizedBaseUrl || strategy.defaultBaseUrl
+      : strategy.defaultBaseUrl;
 
-    let apiKey =
-      toStringOrNull(options.apiKey) ||
-      toStringOrNull(getOriginalEnvValue("LLM_API_KEY")) ||
-      null;
+    const apiKey = resolveLlmApiKey({
+      storedApiKey: options.apiKey,
+      provider: resolvedProvider,
+      allowEnvironmentCredentials: options.allowEnvironmentCredentials,
+    });
 
-    // Backwards-compat migration: OPENROUTER_API_KEY -> LLM_API_KEY.
-    // This prevents users from losing access when upgrading (keys are often only shown once).
     if (
-      !apiKey &&
+      !toStringOrNull(options.apiKey) &&
+      !toStringOrNull(getOriginalEnvValue("LLM_API_KEY")) &&
       resolvedProvider === "openrouter" &&
+      apiKey &&
       toStringOrNull(getOriginalEnvValue("OPENROUTER_API_KEY"))
     ) {
       logger.warn(
-        "[DEPRECATED] OPENROUTER_API_KEY is deprecated. Copying to LLM_API_KEY; please update your environment.",
+        "[DEPRECATED] OPENROUTER_API_KEY is deprecated. Use LLM_API_KEY instead; keys are often only shown once.",
       );
-      const migrated = toStringOrNull(
-        getOriginalEnvValue("OPENROUTER_API_KEY"),
-      );
-      if (migrated) {
-        apiKey = migrated;
-      }
     }
 
     this.provider = resolvedProvider;
     this.baseUrl = baseUrl;
     this.apiKey = apiKey;
+    this.allowCliProviders =
+      options.allowCliProviders ??
+      options.allowEnvironmentCredentials !== false;
     this.strategy = strategy;
     this.codexClient = new CodexClient();
     this.geminiCliClient = new GeminiCliClient();
+    this.claudeCliClient = new ClaudeCliClient();
   }
 
   async callJson<T>(options: LlmRequestOptions<T>): Promise<LlmResponse<T>> {
+    if (!this.allowCliProviders && isCliProvider(this.provider)) {
+      return {
+        success: false,
+        error: "CLI LLM providers are unavailable for this hosted account",
+      };
+    }
     if (this.provider === "codex") {
       return this.callCodexJson(options);
     }
 
     if (this.provider === "gemini_cli") {
       return this.callGeminiCliJson(options);
+    }
+
+    if (this.provider === "claude_cli") {
+      return this.callClaudeCliJson(options);
     }
 
     if (this.strategy.requiresApiKey && !this.apiKey) {
@@ -144,12 +167,22 @@ export class LlmService {
   }
 
   async validateCredentials(): Promise<LlmValidationResult> {
+    if (!this.allowCliProviders && isCliProvider(this.provider)) {
+      return {
+        valid: false,
+        message: "CLI LLM providers are unavailable for this hosted account.",
+      };
+    }
     if (this.provider === "codex") {
       return this.codexClient.validateCredentials();
     }
 
     if (this.provider === "gemini_cli") {
       return this.geminiCliClient.validateCredentials();
+    }
+
+    if (this.provider === "claude_cli") {
+      return this.claudeCliClient.validateCredentials();
     }
 
     if (this.strategy.requiresApiKey && !this.apiKey) {
@@ -209,6 +242,11 @@ export class LlmService {
   }
 
   async listModels(): Promise<string[]> {
+    if (!this.allowCliProviders && isCliProvider(this.provider)) {
+      throw new Error(
+        "CLI LLM providers are unavailable for this hosted account.",
+      );
+    }
     if (this.provider === "codex") {
       return this.codexClient.listModels();
     }
@@ -218,28 +256,63 @@ export class LlmService {
       return sortModels(models, getPreferredModel(this.provider));
     }
 
+    if (this.provider === "claude_cli") {
+      const models = await this.claudeCliClient.listModels();
+      return sortModels(models, getPreferredModel(this.provider));
+    }
+
     if (this.strategy.requiresApiKey && !this.apiKey) {
       throw new Error("LLM API key is missing.");
     }
 
     if (
       this.provider !== "openai" &&
+      this.provider !== "atlascloud" &&
+      this.provider !== "litellm" &&
+      this.provider !== "anthropic" &&
       this.provider !== "glm" &&
       this.provider !== "gemini" &&
-      this.provider !== "ollama"
+      this.provider !== "ollama" &&
+      this.provider !== "requesty" &&
+      this.provider !== "api_route" &&
+      this.provider !== "orcarouter"
     ) {
       return [];
     }
 
     const models = await (async () => {
+      if (this.provider === "atlascloud") {
+        return this.listAtlasCloudModels();
+      }
+      if (this.provider === "litellm") {
+        return this.listLiteLlmModels();
+      }
       if (this.provider === "openai") {
         return this.listOpenAiModels();
+      }
+      if (this.provider === "anthropic") {
+        return this.listAnthropicModels();
       }
       if (this.provider === "gemini") {
         return this.listGeminiModels();
       }
       if (this.provider === "glm") {
         return this.listGlmModels();
+      }
+      if (this.provider === "requesty") {
+        return this.listRequestyModels();
+      }
+      if (this.provider === "api_route") {
+        const models = await this.listRequestyModels();
+        return models.filter(
+          (model) =>
+            !/image|seedance|embedding|rerank|whisper|(?:^|[-/])(?:tts|asr)(?:[-/]|$)/i.test(
+              model,
+            ),
+        );
+      }
+      if (this.provider === "orcarouter") {
+        return this.listRequestyModels();
       }
       return this.listOllamaModels();
     })();
@@ -331,6 +404,48 @@ export class LlmService {
     return { success: false, error: "All retry attempts failed" };
   }
 
+  private async callClaudeCliJson<T>(
+    options: LlmRequestOptions<T>,
+  ): Promise<LlmResponse<T>> {
+    const { maxRetries = 0, retryDelayMs = 500, signal, jobId } = options;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        if (attempt > 0) {
+          logger.info("LLM retry attempt", {
+            jobId: jobId ?? "unknown",
+            attempt,
+            maxRetries,
+          });
+          await sleep(getRetryDelayMs(retryDelayMs, attempt));
+        }
+
+        const result = await this.claudeCliClient.callJson({
+          ...options,
+          signal,
+        });
+        const parsed = parseJsonContent<T>(result.text, jobId);
+        return { success: true, data: parsed };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (attempt < maxRetries && shouldRetryAttempt({ message })) {
+          logger.warn("Claude CLI attempt failed, retrying", {
+            jobId: jobId ?? "unknown",
+            attempt: attempt + 1,
+            maxRetries,
+            message,
+          });
+          continue;
+        }
+
+        return { success: false, error: message };
+      }
+    }
+
+    return { success: false, error: "All retry attempts failed" };
+  }
+
   private async tryMode<T>(args: {
     mode: ResponseMode;
     model: string;
@@ -352,16 +467,24 @@ export class LlmService {
     } = args;
     const jobId = args.jobId;
     const model = normalizeModelForProvider(this.provider, rawModel);
+    let lastRetryAfterMs: number | undefined;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         if (attempt > 0) {
+          const delayMs = getRetryDelayMs(
+            retryDelayMs,
+            attempt,
+            lastRetryAfterMs,
+          );
           logger.info("LLM retry attempt", {
             jobId: jobId ?? "unknown",
             attempt,
             maxRetries,
+            delayMs,
+            retryAfterMs: lastRetryAfterMs ?? "none",
           });
-          await sleep(getRetryDelayMs(retryDelayMs, attempt));
+          await sleep(delayMs);
         }
 
         const { url, headers, body } = this.strategy.buildRequest({
@@ -389,6 +512,9 @@ export class LlmService {
           ) as LlmApiError;
           err.status = response.status;
           err.body = truncate(errorBody, 600);
+          err.retryAfterMs = parseRetryAfterMs(
+            response.headers?.get?.("retry-after"),
+          );
           throw err;
         }
 
@@ -396,7 +522,7 @@ export class LlmService {
         const content = this.strategy.extractText(data);
 
         if (!content) {
-          throw new Error("No content in response");
+          throw new Error(EMPTY_RESPONSE_ERROR);
         }
 
         const parsed = parseJsonContent<T>(content, jobId);
@@ -405,6 +531,7 @@ export class LlmService {
         const message = error instanceof Error ? error.message : String(error);
         const status = (error as LlmApiError).status;
         const body = (error as LlmApiError).body;
+        lastRetryAfterMs = (error as LlmApiError).retryAfterMs;
 
         if (
           this.strategy.isCapabilityError({
@@ -454,6 +581,110 @@ export class LlmService {
     return (payload.data ?? [])
       .map((entry) => entry.id?.trim() ?? "")
       .filter(isOpenAiTextGenerationModel)
+      .filter(Boolean);
+  }
+
+  private async listAtlasCloudModels(): Promise<string[]> {
+    const response = await fetch(joinUrl(this.baseUrl, "/api/v1/models"), {
+      method: "GET",
+      headers: buildHeaders({
+        apiKey: this.apiKey,
+        provider: this.provider,
+      }),
+    });
+
+    if (!response.ok) {
+      const detail = await getResponseDetail(response);
+      throw new Error(detail || `Atlas Cloud returned ${response.status}.`);
+    }
+
+    const payload = (await response.json()) as {
+      data?: Array<{
+        id?: string | null;
+        type?: string | null;
+        display_console?: boolean | null;
+      }>;
+    };
+    return (payload.data ?? [])
+      .filter(
+        (entry) =>
+          entry.type?.trim().toLowerCase() === "text" &&
+          entry.display_console !== false,
+      )
+      .map((entry) => entry.id?.trim() ?? "")
+      .filter(Boolean);
+  }
+
+  private async listLiteLlmModels(): Promise<string[]> {
+    const baseUrl = normalizeLiteLlmBaseUrl(this.baseUrl);
+    const headers = buildHeaders({
+      apiKey: this.apiKey,
+      provider: this.provider,
+    });
+
+    // /model/info carries each deployment's mode, so embedding, image and
+    // audio models can be kept out of a picker that only needs chat models.
+    // Keys scoped to specific models may not be allowed to read it, so fall
+    // back to the OpenAI-compatible list.
+    const infoResponse = await fetch(joinUrl(baseUrl, "/model/info"), {
+      method: "GET",
+      headers,
+    }).catch(() => null);
+    if (infoResponse?.ok) {
+      const payload = (await infoResponse.json()) as {
+        data?: Array<{
+          model_name?: string | null;
+          model_info?: { mode?: string | null } | null;
+        }>;
+      };
+      const models = (payload.data ?? [])
+        .filter((entry) => {
+          const mode = entry.model_info?.mode?.trim().toLowerCase();
+          return !mode || mode === "chat" || mode === "responses";
+        })
+        .map((entry) => entry.model_name?.trim() ?? "")
+        .filter(Boolean);
+      if (models.length > 0) return Array.from(new Set(models));
+    }
+
+    const response = await fetch(joinUrl(baseUrl, "/v1/models"), {
+      method: "GET",
+      headers,
+    });
+
+    if (!response.ok) {
+      const detail = await getResponseDetail(response);
+      throw new Error(detail || `LiteLLM returned ${response.status}.`);
+    }
+
+    const payload = (await response.json()) as {
+      data?: Array<{ id?: string | null }>;
+    };
+    return (payload.data ?? [])
+      .map((entry) => entry.id?.trim() ?? "")
+      .filter(Boolean);
+  }
+
+  private async listAnthropicModels(): Promise<string[]> {
+    const response = await fetch(joinUrl(this.baseUrl, "/v1/models"), {
+      method: "GET",
+      headers: buildHeaders({
+        apiKey: this.apiKey,
+        provider: this.provider,
+      }),
+    });
+
+    if (!response.ok) {
+      const detail = await getResponseDetail(response);
+      throw new Error(detail || `Anthropic returned ${response.status}.`);
+    }
+
+    const payload = (await response.json()) as {
+      data?: Array<{ id?: string | null }>;
+    };
+    return (payload.data ?? [])
+      .map((entry) => entry.id?.trim() ?? "")
+      .filter(isAnthropicTextGenerationModel)
       .filter(Boolean);
   }
 
@@ -522,6 +753,30 @@ export class LlmService {
       .filter(Boolean);
   }
 
+  private async listRequestyModels(): Promise<string[]> {
+    const response = await fetch(joinUrl(this.baseUrl, "/models"), {
+      method: "GET",
+      headers: buildHeaders({
+        apiKey: this.apiKey,
+        provider: this.provider,
+      }),
+    });
+
+    if (!response.ok) {
+      const detail = await getResponseDetail(response);
+      const providerName =
+        this.provider === "api_route" ? "API Route" : "Requesty";
+      throw new Error(detail || `${providerName} returned ${response.status}.`);
+    }
+
+    const payload = (await response.json()) as {
+      data?: Array<{ id?: string | null }>;
+    };
+    return (payload.data ?? [])
+      .map((entry) => entry.id?.trim() ?? "")
+      .filter(Boolean);
+  }
+
   private async listOllamaModels(): Promise<string[]> {
     const response = await fetch(joinUrl(this.baseUrl, "/api/tags"), {
       method: "GET",
@@ -560,12 +815,25 @@ function normalizeProvider(
     return "openai_compatible";
   }
   if (normalized === "openai") return "openai";
+  if (normalized === "atlascloud" || normalized === "atlas_cloud") {
+    return "atlascloud";
+  }
+  if (normalized === "litellm" || normalized === "litellm_proxy") {
+    return "litellm";
+  }
+  if (normalized === "anthropic" || normalized === "claude") {
+    return "anthropic";
+  }
   if (normalized === "glm") return "glm";
   if (normalized === "gemini") return "gemini";
   if (normalized === "gemini_cli") return "gemini_cli";
+  if (normalized === "claude_cli") return "claude_cli";
   if (normalized === "lmstudio") return "lmstudio";
   if (normalized === "ollama") return "ollama";
   if (normalized === "codex") return "codex";
+  if (normalized === "requesty") return "requesty";
+  if (normalized === "api_route") return "api_route";
+  if (normalized === "orcarouter") return "orcarouter";
   if (normalized && normalized !== "openrouter") {
     logger.warn("Unknown LLM provider, defaulting to openrouter", {
       normalized,
@@ -578,6 +846,24 @@ function normalizeProviderName(raw: string | null): string | undefined {
   const normalized = raw?.trim().toLowerCase().replace(/[-.]/g, "_");
   if (!normalized) return normalized;
   return mapGlmProviderAlias(normalized);
+}
+
+function providerUsesConfiguredBaseUrl(provider: LlmProvider): boolean {
+  return (
+    provider === "litellm" ||
+    provider === "lmstudio" ||
+    provider === "ollama" ||
+    provider === "openai_compatible" ||
+    provider === "glm"
+  );
+}
+
+function isCliProvider(provider: LlmProvider): boolean {
+  return (
+    provider === "codex" ||
+    provider === "gemini_cli" ||
+    provider === "claude_cli"
+  );
 }
 
 function sleep(ms: number): Promise<void> {
@@ -600,11 +886,15 @@ function normalizeGeminiModelName(value: string): string {
 }
 
 function getPreferredModel(provider: LlmProvider): string | null {
+  if (provider === "api_route") return "gpt-6.1-sol";
+  if (provider === "atlascloud") return "deepseek-ai/deepseek-v3.2";
   if (provider === "openai") return "gpt-5.4-mini";
+  if (provider === "anthropic") return "claude-sonnet-4-6";
   if (provider === "glm") return "glm-5.1";
   if (provider === "gemini" || provider === "gemini_cli") {
     return "google/gemini-3-flash-preview";
   }
+  if (provider === "claude_cli") return "claude-sonnet-5";
   return null;
 }
 
@@ -636,6 +926,11 @@ function isOpenAiTextGenerationModel(model: string): boolean {
   }
 
   return /^(gpt|o1|o3|o4|chatgpt|codex)/.test(normalized);
+}
+
+function isAnthropicTextGenerationModel(model: string): boolean {
+  const normalized = model.trim().toLowerCase();
+  return normalized.startsWith("claude-");
 }
 
 function isGeminiTextGenerationModel(model: string): boolean {

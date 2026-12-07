@@ -405,6 +405,8 @@ export interface WatchlistSource {
   sourceType: WatchedSourceType;
 }
 
+export const MAX_WATCHLIST_SOURCES = 50;
+
 export interface WatchlistSelectedSource {
   id: string;
   catalogSourceId: string | null;
@@ -458,6 +460,8 @@ export interface WatchlistJobResult {
   applicationLink: string | null;
   location: string | null;
   postedAt: string | null;
+  locationEvidence?: JobLocationEvidence;
+  isRemote?: boolean;
   rowState: WatchlistRowState;
   isNewSinceLastCheck: boolean;
   workspaceJob: WatchlistWorkspaceJobReference | null;
@@ -528,6 +532,7 @@ export interface UpdateWatchlistSelectionsInput {
     label?: string | null;
     careersUrl: string;
   }>;
+  createDossiers?: boolean;
 }
 
 export interface UpdateJobInput {
@@ -535,9 +540,26 @@ export interface UpdateJobInput {
   employer?: string;
   jobUrl?: string;
   applicationLink?: string | null;
+  disciplines?: string | null;
   location?: string | null;
   salary?: string | null;
   deadline?: string | null;
+  degreeRequired?: string | null;
+  starting?: string | null;
+  jobType?: string | null;
+  salarySource?: string | null;
+  salaryInterval?: string | null;
+  salaryMinAmount?: number | null;
+  salaryMaxAmount?: number | null;
+  salaryCurrency?: string | null;
+  isRemote?: boolean | null;
+  jobLevel?: string | null;
+  jobFunction?: string | null;
+  companyIndustry?: string | null;
+  skills?: string | null;
+  experienceRange?: string | null;
+  vacancyCount?: number | null;
+  workFromHomeType?: string | null;
   status?: JobStatus;
   outcome?: JobOutcome | null;
   closedAt?: number | null;

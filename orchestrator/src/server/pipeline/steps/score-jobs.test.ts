@@ -19,13 +19,15 @@ vi.mock("@server/repositories/settings", () => ({
   getSetting: vi.fn(),
 }));
 
-vi.mock("@server/services/scorer", () => ({
-  scoreJobSuitability: vi.fn(),
-}));
-
-vi.mock("@server/services/job-brief", () => ({
-  generateJobBrief: vi.fn(),
-}));
+vi.mock("@server/services/scorer", () => {
+  class LlmNotConfiguredError extends Error {}
+  class ScoringUnavailableError extends Error {}
+  return {
+    scoreJobSuitability: vi.fn(),
+    LlmNotConfiguredError,
+    ScoringUnavailableError,
+  };
+});
 
 vi.mock("@server/services/visa-sponsors/index", () => ({
   searchSponsors: vi.fn(),
@@ -47,7 +49,6 @@ describe("scoreJobsStep auto-skip behavior", () => {
     const jobsRepo = await import("@server/repositories/jobs");
     const settingsRepo = await import("@server/repositories/settings");
     const scorer = await import("@server/services/scorer");
-    const jobBrief = await import("@server/services/job-brief");
     const visaSponsors = await import("@server/services/visa-sponsors/index");
 
     vi.mocked(jobsRepo.getUnscoredDiscoveredJobs).mockResolvedValue([
@@ -64,8 +65,8 @@ describe("scoreJobsStep auto-skip behavior", () => {
     vi.mocked(scorer.scoreJobSuitability).mockResolvedValue({
       score: 40,
       reason: "Low fit",
+      jobBrief: null,
     });
-    vi.mocked(jobBrief.generateJobBrief).mockResolvedValue(null);
     vi.mocked(visaSponsors.searchSponsors).mockResolvedValue([]);
     vi.mocked(visaSponsors.calculateSponsorMatchSummary).mockReturnValue({
       sponsorMatchScore: 0,
@@ -99,13 +100,57 @@ describe("scoreJobsStep auto-skip behavior", () => {
     );
   });
 
+  it("uses the selected run country for visa sponsor matching", async () => {
+    const visaSponsors = await import("@server/services/visa-sponsors/index");
+
+    await scoreJobsStep({
+      profile: {},
+      visaSponsorCountryKey: "united kingdom",
+    });
+
+    expect(visaSponsors.searchSponsors).toHaveBeenCalledWith("Acme Corp", {
+      limit: 10,
+      minScore: 50,
+      countryKey: "united kingdom",
+    });
+  });
+
+  it("passes per-run scoring instructions to the scorer", async () => {
+    const scorer = await import("@server/services/scorer");
+
+    await scoreJobsStep({
+      profile: {},
+      scoringInstructions: "Lower-score graduate programmes.",
+    });
+
+    expect(scorer.scoreJobSuitability).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "job-1" }),
+      {},
+      { scoringInstructions: "Lower-score graduate programmes." },
+    );
+  });
+
+  it("does not override global scoring instructions with a blank per-run value", async () => {
+    const scorer = await import("@server/services/scorer");
+
+    await scoreJobsStep({
+      profile: {},
+      scoringInstructions: "   ",
+    });
+
+    expect(vi.mocked(scorer.scoreJobSuitability).mock.calls[0]).toHaveLength(2);
+  });
+
   it("persists generated job briefs while scoring", async () => {
     const jobsRepo = await import("@server/repositories/jobs");
-    const jobBrief = await import("@server/services/job-brief");
+    const scorer = await import("@server/services/scorer");
 
-    vi.mocked(jobBrief.generateJobBrief).mockResolvedValue(
-      '{"role_summary":"Build tools","they_want":[],"specifics":[],"company_offers":[],"practical_details":[],"missing_or_unclear":[],"repeated_signals":[]}',
-    );
+    vi.mocked(scorer.scoreJobSuitability).mockResolvedValue({
+      score: 40,
+      reason: "Low fit",
+      jobBrief:
+        '{"role_summary":"Build tools","they_want":[],"specifics":[],"company_offers":[],"practical_details":[],"missing_or_unclear":[],"repeated_signals":[]}',
+    });
 
     await scoreJobsStep({ profile: {} });
 
@@ -115,6 +160,56 @@ describe("scoreJobsStep auto-skip behavior", () => {
         jobBrief:
           '{"role_summary":"Build tools","they_want":[],"specifics":[],"company_offers":[],"practical_details":[],"missing_or_unclear":[],"repeated_signals":[]}',
       }),
+    );
+  });
+
+  it("persists accepted job fact updates while scoring", async () => {
+    const jobsRepo = await import("@server/repositories/jobs");
+    const scorer = await import("@server/services/scorer");
+
+    vi.mocked(scorer.scoreJobSuitability).mockResolvedValue({
+      score: 75,
+      reason: "Good fit",
+      jobBrief: null,
+      jobUpdates: {
+        salaryInterval: "hourly",
+        salarySource: "ai_job_fact_review",
+      },
+    });
+
+    await scoreJobsStep({ profile: {} });
+
+    expect(jobsRepo.updateJob).toHaveBeenCalledWith(
+      "job-1",
+      expect.objectContaining({
+        salaryInterval: "hourly",
+        salarySource: "ai_job_fact_review",
+      }),
+    );
+  });
+
+  it.each([
+    { score: 90, exceptional: 0 },
+    { score: 91, exceptional: 1 },
+  ])("reports $exceptional exceptional matches for a score of $score", async ({
+    score,
+    exceptional,
+  }) => {
+    const scorer = await import("@server/services/scorer");
+    const { progressHelpers } = await import("../progress");
+    vi.mocked(scorer.scoreJobSuitability).mockResolvedValue({
+      score,
+      reason: "Test score",
+      jobBrief: null,
+    });
+
+    await scoreJobsStep({ profile: {} });
+
+    expect(progressHelpers.scoringJob).toHaveBeenCalledWith(
+      1,
+      1,
+      expect.objectContaining({ id: "job-1" }),
+      exceptional,
     );
   });
 
@@ -128,6 +223,7 @@ describe("scoreJobsStep auto-skip behavior", () => {
     vi.mocked(scorer.scoreJobSuitability).mockResolvedValue({
       score: 50,
       reason: "At threshold",
+      jobBrief: null,
     });
 
     await scoreJobsStep({ profile: {} });
@@ -230,15 +326,132 @@ describe("scoreJobsStep auto-skip behavior", () => {
     ]);
 
     vi.mocked(scorer.scoreJobSuitability)
-      .mockResolvedValueOnce({ score: 61, reason: "First score" })
-      .mockResolvedValueOnce({ score: 72, reason: "Second score" });
+      .mockResolvedValueOnce({
+        score: 61,
+        reason: "First score",
+        jobBrief: null,
+      })
+      .mockResolvedValueOnce({
+        score: 72,
+        reason: "Second score",
+        jobBrief: null,
+      });
 
     const result = await scoreJobsStep({ profile: {} });
 
     expect(result.scoredJobs).toHaveLength(2);
     expect(vi.mocked(jobsRepo.updateJob)).toHaveBeenCalledTimes(2);
     expect(vi.mocked(progressHelpers.scoringJob)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(progressHelpers.scoringJob)).toHaveBeenCalledWith(
+      1,
+      2,
+      {
+        id: expect.any(String),
+        title: expect.any(String),
+        employer: expect.any(String),
+      },
+      0,
+    );
     expect(vi.mocked(progressHelpers.scoringComplete)).toHaveBeenCalledWith(2);
+  });
+
+  it("continues scoring remaining jobs when one job fails transiently", async () => {
+    const jobsRepo = await import("@server/repositories/jobs");
+    const scorer = await import("@server/services/scorer");
+    const { progressHelpers } = await import("../progress");
+    const { logger } = await import("@infra/logger");
+
+    vi.mocked(jobsRepo.getUnscoredDiscoveredJobs).mockResolvedValue([
+      createJob({
+        id: "job-1",
+        title: "Failing Role",
+        employer: "Acme",
+        suitabilityScore: null,
+      }),
+      createJob({
+        id: "job-2",
+        title: "Healthy Role",
+        employer: "Beta",
+        suitabilityScore: null,
+      }),
+    ]);
+
+    vi.mocked(scorer.scoreJobSuitability)
+      .mockRejectedValueOnce(
+        new scorer.ScoringUnavailableError(
+          "AI scoring failed: No content in response",
+        ),
+      )
+      .mockResolvedValueOnce({
+        score: 72,
+        reason: "Second score",
+        jobBrief: null,
+      });
+
+    const result = await scoreJobsStep({ profile: {} });
+
+    expect(result.scoredJobs).toHaveLength(1);
+    expect(result.scoredJobs[0].id).toBe("job-2");
+    expect(vi.mocked(jobsRepo.updateJob)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(jobsRepo.updateJob)).toHaveBeenCalledWith(
+      "job-2",
+      expect.objectContaining({ suitabilityScore: 72 }),
+    );
+    expect(vi.mocked(progressHelpers.scoringComplete)).toHaveBeenCalledWith(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Job scoring failed — leaving unscored and continuing",
+      expect.objectContaining({ jobId: "job-1" }),
+    );
+  });
+
+  it("pauses the run when every early job fails transiently", async () => {
+    const jobsRepo = await import("@server/repositories/jobs");
+    const scorer = await import("@server/services/scorer");
+
+    vi.mocked(jobsRepo.getUnscoredDiscoveredJobs).mockResolvedValue(
+      Array.from({ length: 6 }, (_, index) =>
+        createJob({
+          id: `job-${index + 1}`,
+          title: `Role ${index + 1}`,
+          employer: "Acme",
+          suitabilityScore: null,
+        }),
+      ),
+    );
+
+    vi.mocked(scorer.scoreJobSuitability).mockRejectedValue(
+      new scorer.ScoringUnavailableError(
+        "AI scoring failed: No content in response",
+      ),
+    );
+
+    await expect(scoreJobsStep({ profile: {} })).rejects.toBeInstanceOf(
+      scorer.LlmNotConfiguredError,
+    );
+    expect(vi.mocked(jobsRepo.updateJob)).not.toHaveBeenCalled();
+  });
+
+  it("still halts the run when the LLM is genuinely not configured", async () => {
+    const jobsRepo = await import("@server/repositories/jobs");
+    const scorer = await import("@server/services/scorer");
+
+    vi.mocked(jobsRepo.getUnscoredDiscoveredJobs).mockResolvedValue([
+      createJob({
+        id: "job-1",
+        title: "Software Engineer",
+        employer: "Acme",
+        suitabilityScore: null,
+      }),
+    ]);
+
+    vi.mocked(scorer.scoreJobSuitability).mockRejectedValue(
+      new scorer.LlmNotConfiguredError("LLM API key not configured"),
+    );
+
+    await expect(scoreJobsStep({ profile: {} })).rejects.toBeInstanceOf(
+      scorer.LlmNotConfiguredError,
+    );
+    expect(vi.mocked(jobsRepo.updateJob)).not.toHaveBeenCalled();
   });
 
   it("stops before processing when cancellation is requested", async () => {

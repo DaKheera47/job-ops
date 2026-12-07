@@ -74,6 +74,66 @@ import {
 import { getDefaultPromptTemplate } from "@shared/prompt-template-definitions.js";
 import { startServer, stopServer } from "./test-utils";
 
+type SettingsLogStreamEvent =
+  | {
+      type: "snapshot";
+      entries: Array<{ line: string; tenantId: string | null }>;
+    }
+  | {
+      type: "log";
+      entry: { line: string; tenantId: string | null };
+    };
+
+async function readNextSseEvent(input: {
+  reader: ReadableStreamDefaultReader<Uint8Array>;
+  decoder: TextDecoder;
+  remainder: { value: string };
+}): Promise<SettingsLogStreamEvent> {
+  while (true) {
+    const delimiterIndex = input.remainder.value.indexOf("\n\n");
+    if (delimiterIndex >= 0) {
+      const frame = input.remainder.value.slice(0, delimiterIndex);
+      input.remainder.value = input.remainder.value.slice(delimiterIndex + 2);
+      const payload = frame
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice("data:".length).trimStart())
+        .join("\n");
+
+      if (!payload) {
+        continue;
+      }
+
+      return JSON.parse(payload) as SettingsLogStreamEvent;
+    }
+
+    const { done, value } = await input.reader.read();
+    if (done) {
+      throw new Error("SSE stream ended before the next event was received");
+    }
+
+    input.remainder.value += input.decoder.decode(value, { stream: true });
+  }
+}
+
+const AUTH_ENV = {
+  BASIC_AUTH_USER: "admin",
+  BASIC_AUTH_PASSWORD: "secret",
+  JWT_SECRET: "an-explicit-jwt-secret-with-at-least-32-chars",
+  JOBOPS_TEST_AUTH_BYPASS: "0",
+};
+
+async function login(baseUrl: string, username: string, password: string) {
+  const res = await fetch(`${baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  const body = await res.json();
+  expect(res.status).toBe(200);
+  return body.data.token as string;
+}
+
 describe.sequential("Settings API routes", () => {
   let server: Server;
   let baseUrl: string;
@@ -124,6 +184,102 @@ describe.sequential("Settings API routes", () => {
     expect(body.data.scoringPromptTemplate.value).toBe(
       getDefaultPromptTemplate("scoringPromptTemplate"),
     );
+  });
+
+  it("streams buffered and live log entries filtered to the active tenant", async () => {
+    const { logger } = await import("@server/infra/logger");
+    const { runWithRequestContext } = await import(
+      "@server/infra/request-context"
+    );
+
+    logger.info("visible global log", { scope: "global" });
+    runWithRequestContext(
+      {
+        requestId: "req-tenant-default",
+        tenantId: "tenant_default",
+      },
+      () => {
+        logger.info("visible tenant log", { scope: "tenant_default" });
+      },
+    );
+    runWithRequestContext(
+      {
+        requestId: "req-tenant-other",
+        tenantId: "tenant_other",
+      },
+      () => {
+        logger.info("hidden tenant log", { scope: "tenant_other" });
+      },
+    );
+
+    const response = await fetch(`${baseUrl}/api/settings/logs/stream`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    expect(response.body).toBeTruthy();
+
+    if (!response.body) throw new Error("Missing SSE response body");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const remainder = { value: "" };
+
+    const snapshot = await readNextSseEvent({
+      reader,
+      decoder,
+      remainder,
+    });
+
+    expect(snapshot.type).toBe("snapshot");
+    if (snapshot.type === "snapshot") {
+      expect(
+        snapshot.entries.some((entry) =>
+          entry.line.includes("visible global log"),
+        ),
+      ).toBe(true);
+      expect(
+        snapshot.entries.some((entry) =>
+          entry.line.includes("visible tenant log"),
+        ),
+      ).toBe(true);
+      expect(
+        snapshot.entries.some((entry) =>
+          entry.line.includes("hidden tenant log"),
+        ),
+      ).toBe(false);
+    }
+
+    runWithRequestContext(
+      {
+        requestId: "req-live-other",
+        tenantId: "tenant_other",
+      },
+      () => {
+        logger.info("hidden live tenant log", { scope: "tenant_other" });
+      },
+    );
+    runWithRequestContext(
+      {
+        requestId: "req-live-default",
+        tenantId: "tenant_default",
+      },
+      () => {
+        logger.info("visible live tenant log", { scope: "tenant_default" });
+      },
+    );
+
+    const liveEvent = await readNextSseEvent({
+      reader,
+      decoder,
+      remainder,
+    });
+
+    expect(liveEvent.type).toBe("log");
+    if (liveEvent.type === "log") {
+      expect(liveEvent.entry.line).toContain("visible live tenant log");
+      expect(liveEvent.entry.line).not.toContain("hidden live tenant log");
+      expect(liveEvent.entry.tenantId).toBe("tenant_default");
+    }
+
+    await reader.cancel();
   });
 
   it("does not expose Basic Auth env values through settings", async () => {
@@ -507,6 +663,66 @@ describe.sequential("Settings API routes", () => {
     expect(getBody.data.missingSalaryPenalty.value).toBe(20);
   });
 
+  it("allows non-admin users to update search settings without widening access", async () => {
+    await stopServer({ server, closeDb, tempDir });
+    ({ server, baseUrl, closeDb, tempDir } = await startServer({
+      env: AUTH_ENV,
+    }));
+
+    const adminToken = await login(baseUrl, "admin", "secret");
+    const createUserRes = await fetch(`${baseUrl}/api/workspaces/users`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        username: "regular",
+        password: "regular-secret",
+      }),
+    });
+    expect(createUserRes.status).toBe(201);
+
+    const regularToken = await login(baseUrl, "regular", "regular-secret");
+    const searchSettingsRes = await fetch(`${baseUrl}/api/settings`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${regularToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        searchTerms: ["backend engineer"],
+        workplaceTypes: ["remote"],
+        jobspyCountryIndeed: "united kingdom",
+        searchCities: "London",
+      }),
+    });
+    const searchSettingsBody = await searchSettingsRes.json();
+
+    expect(searchSettingsRes.status).toBe(200);
+    expect(searchSettingsBody.ok).toBe(true);
+    expect(searchSettingsBody.data.searchTerms.value).toEqual([
+      "backend engineer",
+    ]);
+    expect(searchSettingsBody.data.searchCities.value).toBe("London");
+
+    const protectedSettingsRes = await fetch(`${baseUrl}/api/settings`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${regularToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        searchTerms: ["backend engineer"],
+        llmApiKey: "attacker-controlled-value",
+      }),
+    });
+    const protectedSettingsBody = await protectedSettingsRes.json();
+
+    expect(protectedSettingsRes.status).toBe(403);
+    expect(protectedSettingsBody.error.code).toBe("FORBIDDEN");
+  });
+
   it("preserves upstream 404 from Reactive Resume project lookup", async () => {
     const { RxResumeRequestError } = await import("@server/services/rxresume");
     vi.mocked(getResume).mockRejectedValue(
@@ -571,5 +787,81 @@ describe.sequential("Settings API routes", () => {
       },
     ]);
     expect(extractProjectsFromResume).toHaveBeenCalled();
+  });
+
+  it("keeps platform credentials private and rejects LLM edits for hosted Free", async () => {
+    await stopServer({ server, closeDb, tempDir });
+    ({ server, baseUrl, closeDb, tempDir } = await startServer({
+      env: {
+        JOBOPS_APP_MODE: "hosted",
+        JOBOPS_HOSTED_TENANT_ID: "tenant_default",
+        JOBOPS_HOSTED_PLATFORM_LLM_ENABLED: "true",
+        LLM_PROVIDER: "openai",
+        LLM_API_KEY: "sk-platform-secret",
+        STRIPE_PRO_PRICE_ID: "price_pro",
+      },
+    }));
+
+    const settingsRes = await fetch(`${baseUrl}/api/settings`);
+    const settingsBody = await settingsRes.json();
+    expect(settingsBody.ok).toBe(true);
+    expect(settingsBody.data.llmApiKeyHint).toBeNull();
+
+    const updateRes = await fetch(`${baseUrl}/api/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ llmProvider: "codex" }),
+    });
+    expect(updateRes.status).toBe(403);
+    await expect(updateRes.json()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "FORBIDDEN" },
+    });
+  });
+
+  it("rejects LLM setting changes for hosted Pro", async () => {
+    await stopServer({ server, closeDb, tempDir });
+    ({ server, baseUrl, closeDb, tempDir } = await startServer({
+      env: {
+        JOBOPS_APP_MODE: "hosted",
+        JOBOPS_HOSTED_TENANT_ID: "tenant_default",
+        JOBOPS_HOSTED_PLATFORM_LLM_ENABLED: "true",
+        STRIPE_PRO_PRICE_ID: "price_pro",
+      },
+    }));
+    const { db, schema } = await import("@server/db");
+    await db.insert(schema.users).values({
+      id: "test-user",
+      username: "test-user",
+      displayName: "Test User",
+      passwordHash: "hash",
+      passwordSalt: "salt",
+    });
+    await db.insert(schema.tenantMemberships).values({
+      id: "membership-test-user",
+      tenantId: "tenant_default",
+      userId: "test-user",
+      role: "member",
+    });
+    await db.insert(schema.accountSubscriptions).values({
+      tenantId: "tenant_default",
+      userId: "test-user",
+      stripeCustomerId: "cus_test_user",
+      stripeSubscriptionId: "sub_test_user",
+      stripeSubscriptionCreatedAt: 100,
+      stripePriceId: "price_pro",
+      stripeStatus: "active",
+    });
+
+    const response = await fetch(`${baseUrl}/api/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "client-selected-model" }),
+    });
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "FORBIDDEN" },
+    });
   });
 });

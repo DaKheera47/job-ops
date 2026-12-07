@@ -53,6 +53,7 @@ Detailed setup guide:
 
 ### O365 OAuth
 
+
 Set:
 
 ```bash
@@ -124,8 +125,6 @@ Confidence interpretation:
 | GET    | `/api/jobs/:id/emails?limit=100`          | List job-linked email metadata |
 | GET    | `/api/post-application/providers/gmail/oauth/start` | Start OAuth flow |
 | POST   | `/api/post-application/providers/gmail/oauth/exchange` | Exchange OAuth code |
-| GET    | `/api/post-application/providers/o365/oauth/start` | Start OAuth flow |
-| POST   | `/api/post-application/providers/o365/oauth/exchange` | Exchange OAuth code |
 
 ## Common issues
 

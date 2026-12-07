@@ -15,6 +15,7 @@ vi.mock("@/lib/analytics", () => ({
 describe("usePipelineControls", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     vi.mocked(useSettings).mockReturnValue({
       refreshSettings: vi.fn().mockResolvedValue(null),
     } as never);
@@ -52,5 +53,22 @@ describe("usePipelineControls", () => {
     );
     expect(loadJobs).toHaveBeenCalledOnce();
     expect(navigateWithContext).toHaveBeenCalledWith("ready", "job-1");
+  });
+
+  it("opens search independently of a legacy import preference", () => {
+    const args = {
+      isPipelineRunning: false,
+      setIsPipelineRunning: vi.fn(),
+      pipelineTerminalEvent: null,
+      pipelineSources: ["linkedin"],
+      loadJobs: vi.fn().mockResolvedValue(undefined),
+      navigateWithContext: vi.fn(),
+    };
+
+    localStorage.setItem("jobops.pipeline.run-mode.v1", "manual");
+    const { result } = renderHook(() => usePipelineControls(args));
+    expect(result.current.isRunModeModalOpen).toBe(false);
+    act(() => result.current.openSearch());
+    expect(result.current.isRunModeModalOpen).toBe(true);
   });
 });

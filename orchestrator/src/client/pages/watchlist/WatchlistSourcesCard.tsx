@@ -1,8 +1,9 @@
 import * as api from "@client/api";
 import { StatusIndicator } from "@client/components/StatusIndicator";
-import type {
-  WatchlistSource,
-  WatchlistSourceTypeDescriptor,
+import {
+  MAX_WATCHLIST_SOURCES,
+  type WatchlistSource,
+  type WatchlistSourceTypeDescriptor,
 } from "@shared/types.js";
 import { Loader2, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -16,18 +17,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchableDropdown } from "@/components/ui/searchable-dropdown";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import type { WatchlistSourceDraftCardProps } from "./types";
 import {
   CUSTOM_SOURCE_VALUE,
   getNormalizedWatchlistCareersUrl,
   getWatchlistPreviewLabel,
-  WATCHLIST_SOURCE_COUNT_OPTIONS,
 } from "./utils";
-
-const MAX_WATCHLIST_SOURCES =
-  WATCHLIST_SOURCE_COUNT_OPTIONS[WATCHLIST_SOURCE_COUNT_OPTIONS.length - 1] ??
-  5;
 
 function getSourceDraftDetails(
   draftCatalogSourceId: string | null,
@@ -92,6 +89,8 @@ export function WatchlistSourcesCard({
   newJobsCount,
   hasUnsavedChanges,
   isSaving,
+  createDossiers,
+  onCreateDossiersChange,
   onAddSource,
   onRemoveSource,
   onUpdateDraft,
@@ -142,9 +141,9 @@ export function WatchlistSourcesCard({
   }, [catalogSources, defaultSourceType, sourceDrafts]);
 
   useEffect(() => {
-    const pendingUrls = logoCareersUrls.filter(
-      (item) => logoDataUrls[item.careersUrl] === undefined,
-    );
+    const pendingUrls = logoCareersUrls
+      .filter((item) => logoDataUrls[item.careersUrl] === undefined)
+      .slice(0, 5);
     if (pendingUrls.length === 0) return;
 
     let cancelled = false;
@@ -458,6 +457,20 @@ export function WatchlistSourcesCard({
                 No watchlist sources selected yet.
               </div>
             ) : null}
+
+            <div className="mt-3 flex items-center gap-2">
+              <Switch
+                id="create-dossiers-toggle"
+                checked={createDossiers}
+                onCheckedChange={onCreateDossiersChange}
+              />
+              <label
+                htmlFor="create-dossiers-toggle"
+                className="cursor-pointer text-sm text-muted-foreground"
+              >
+                Create investigator dossiers for new companies
+              </label>
+            </div>
           </div>
         </AccordionContent>
       </AccordionItem>

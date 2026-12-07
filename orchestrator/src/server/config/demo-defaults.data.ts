@@ -264,6 +264,8 @@ export const DEMO_SOURCE_BASE_URLS: Record<JobSource, string> = {
   naukri: "https://www.naukri.com",
   fiveamsat: "https://khamsat.com",
   wazzuf: "https://wuzzuf.net",
+  freehire: "https://freehire.me",
+  eurojobs: "https://eurojobs.ai",
   manual: "https://example.com",
 };
 
