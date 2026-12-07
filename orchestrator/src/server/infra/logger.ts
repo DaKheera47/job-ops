@@ -65,7 +65,10 @@ function shouldIncludeLogStreamEntry(
 function publishLogStreamEntry(entry: LogStreamEntry): void {
   logStreamEntries.push(entry);
   if (logStreamEntries.length > MAX_LOG_STREAM_ENTRIES) {
-    logStreamEntries.splice(0, logStreamEntries.length - MAX_LOG_STREAM_ENTRIES);
+    logStreamEntries.splice(
+      0,
+      logStreamEntries.length - MAX_LOG_STREAM_ENTRIES,
+    );
   }
 
   for (const subscriber of logStreamSubscribers) {

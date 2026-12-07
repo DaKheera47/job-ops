@@ -1,6 +1,10 @@
 import { createId } from "@paralleldrive/cuid2";
 import { resolveTracerPublicBaseUrl } from "@server/services/tracer-links";
-import { defaultV5ResumeData, parseV5ResumeData } from "./schema/v5";
+import {
+  defaultV5ResumeData,
+  metadataSchema,
+  parseV5ResumeData,
+} from "./schema/v5";
 
 type RecordLike = Record<string, unknown>;
 
@@ -50,6 +54,8 @@ const DEFAULT_SIDEBAR_SECTIONS = [
   "interests",
   "publications",
 ];
+
+const STANDARD_SECTION_KEYS = Object.keys(defaultV5ResumeData.sections);
 
 function asRecord(value: unknown): RecordLike | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -204,6 +210,22 @@ function normalizeUrl(
   };
 }
 
+function normalizeItemUrl(
+  value: unknown,
+  publicBaseUrl: string | null,
+  legacyOptions?: unknown,
+): { url: string; label: string; inlineLink: boolean } {
+  const record = asRecord(value);
+  const options = asRecord(legacyOptions);
+  return {
+    ...normalizeUrl(value, publicBaseUrl),
+    inlineLink: toBoolean(
+      record?.inlineLink,
+      toBoolean(options?.showLinkInTitle, false),
+    ),
+  };
+}
+
 function absolutizeUrlString(
   value: string,
   publicBaseUrl: string | null,
@@ -321,13 +343,6 @@ function prepareSectionForExternalUse(
   };
 }
 
-function normalizeOptions(value: unknown) {
-  const record = asRecord(value);
-  return {
-    showLinkInTitle: toBoolean(record?.showLinkInTitle, false),
-  };
-}
-
 function normalizeCustomFields(value: unknown) {
   return asArray(value).map((field) => {
     const record = asRecord(field) ?? {};
@@ -396,6 +411,9 @@ function buildMetadata(
   void publicBaseUrl;
 
   return {
+    ...metadataSchema
+      .pick({ stylesheet: true, styleRules: true })
+      .parse(metadata),
     template: pickTemplate(metadata.template),
     layout: {
       sidebarWidth: toNumber(layout?.sidebarWidth, 35),
@@ -522,8 +540,11 @@ export function normalizeReactiveResumeV5Document(
             icon: toText(record.icon),
             network: toText(record.network),
             username: toText(record.username),
-            website: normalizeUrl(record.website, publicBaseUrl),
-            options: normalizeOptions(record.options),
+            website: normalizeItemUrl(
+              record.website,
+              publicBaseUrl,
+              record.options,
+            ),
           };
         }),
       },
@@ -539,10 +560,13 @@ export function normalizeReactiveResumeV5Document(
             position: toText(record.position),
             location: toText(record.location),
             period: toText(record.period ?? record.date),
-            website: normalizeUrl(record.website ?? record.url, publicBaseUrl),
+            website: normalizeItemUrl(
+              record.website ?? record.url,
+              publicBaseUrl,
+              record.options,
+            ),
             description: toText(record.description ?? record.summary),
             roles: normalizeRoles(record.roles),
-            options: normalizeOptions(record.options),
           };
         }),
       },
@@ -560,9 +584,12 @@ export function normalizeReactiveResumeV5Document(
             grade: toText(record.grade ?? record.score),
             location: toText(record.location),
             period: toText(record.period ?? record.date),
-            website: normalizeUrl(record.website ?? record.url, publicBaseUrl),
+            website: normalizeItemUrl(
+              record.website ?? record.url,
+              publicBaseUrl,
+              record.options,
+            ),
             description: toText(record.description ?? record.summary),
-            options: normalizeOptions(record.options),
           };
         }),
       },
@@ -576,9 +603,12 @@ export function normalizeReactiveResumeV5Document(
             hidden: resolveHidden(record, true),
             name: toText(record.name),
             period: toText(record.period ?? record.date),
-            website: normalizeUrl(record.website ?? record.url, publicBaseUrl),
+            website: normalizeItemUrl(
+              record.website ?? record.url,
+              publicBaseUrl,
+              record.options,
+            ),
             description: toText(record.description ?? record.summary),
-            options: normalizeOptions(record.options),
           };
         }),
       },
@@ -637,9 +667,12 @@ export function normalizeReactiveResumeV5Document(
             title: toText(record.title),
             awarder: toText(record.awarder),
             date: toText(record.date),
-            website: normalizeUrl(record.website ?? record.url, publicBaseUrl),
+            website: normalizeItemUrl(
+              record.website ?? record.url,
+              publicBaseUrl,
+              record.options,
+            ),
             description: toText(record.description ?? record.summary),
-            options: normalizeOptions(record.options),
           };
         }),
       },
@@ -654,9 +687,12 @@ export function normalizeReactiveResumeV5Document(
             title: toText(record.title ?? record.name),
             issuer: toText(record.issuer),
             date: toText(record.date),
-            website: normalizeUrl(record.website ?? record.url, publicBaseUrl),
+            website: normalizeItemUrl(
+              record.website ?? record.url,
+              publicBaseUrl,
+              record.options,
+            ),
             description: toText(record.description ?? record.summary),
-            options: normalizeOptions(record.options),
           };
         }),
       },
@@ -671,9 +707,12 @@ export function normalizeReactiveResumeV5Document(
             title: toText(record.title ?? record.name),
             publisher: toText(record.publisher),
             date: toText(record.date),
-            website: normalizeUrl(record.website ?? record.url, publicBaseUrl),
+            website: normalizeItemUrl(
+              record.website ?? record.url,
+              publicBaseUrl,
+              record.options,
+            ),
             description: toText(record.description ?? record.summary),
-            options: normalizeOptions(record.options),
           };
         }),
       },
@@ -688,9 +727,12 @@ export function normalizeReactiveResumeV5Document(
             organization: toText(record.organization),
             location: toText(record.location),
             period: toText(record.period ?? record.date),
-            website: normalizeUrl(record.website ?? record.url, publicBaseUrl),
+            website: normalizeItemUrl(
+              record.website ?? record.url,
+              publicBaseUrl,
+              record.options,
+            ),
             description: toText(record.description ?? record.summary),
-            options: normalizeOptions(record.options),
           };
         }),
       },
@@ -704,10 +746,13 @@ export function normalizeReactiveResumeV5Document(
             hidden: resolveHidden(record, true),
             name: toText(record.name),
             position: toText(record.position ?? record.description),
-            website: normalizeUrl(record.website ?? record.url, publicBaseUrl),
+            website: normalizeItemUrl(
+              record.website ?? record.url,
+              publicBaseUrl,
+              record.options,
+            ),
             phone: toText(record.phone),
             description: toText(record.description ?? record.summary),
-            options: normalizeOptions(record.options),
           };
         }),
       },
@@ -792,21 +837,54 @@ export function prepareReactiveResumeV5DocumentForExternalUse(
   };
 }
 
+function mergeSectionWithTitleFallback(
+  upstreamSection: unknown,
+  localSection: unknown,
+): RecordLike {
+  const upstream = asRecord(upstreamSection) ?? {};
+  const local = asRecord(localSection) ?? {};
+
+  const upstreamTitle = toText(upstream.title);
+  const localTitle = toText(local.title);
+
+  const resolvedTitle =
+    localTitle.trim().length === 0 && upstreamTitle.trim().length > 0
+      ? upstreamTitle
+      : localTitle;
+
+  return {
+    ...structuredClone(local),
+    title: resolvedTitle,
+  };
+}
+
 export function mergeReactiveResumeV5Content(
   templateInput: unknown,
   contentInput: unknown,
   options: { requestOrigin?: string | null } = {},
 ): RecordLike {
   void options;
+
   const template = parseV5ResumeData(templateInput) as RecordLike;
   const content = parseV5ResumeData(contentInput) as RecordLike;
+
+  const templateSections = asRecord(template.sections) ?? {};
+  const contentSections = asRecord(content.sections) ?? {};
+  const mergedSections: RecordLike = structuredClone(contentSections);
+
+  for (const sectionKey of STANDARD_SECTION_KEYS) {
+    mergedSections[sectionKey] = mergeSectionWithTitleFallback(
+      templateSections[sectionKey],
+      contentSections[sectionKey],
+    );
+  }
 
   return {
     ...template,
     picture: structuredClone(content.picture),
     basics: structuredClone(content.basics),
-    summary: structuredClone(content.summary),
-    sections: structuredClone(content.sections),
+    summary: mergeSectionWithTitleFallback(template.summary, content.summary),
+    sections: mergedSections,
     customSections: structuredClone(content.customSections),
   };
 }

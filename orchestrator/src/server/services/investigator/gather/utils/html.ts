@@ -1,4 +1,5 @@
 import { requestTimeout } from "@infra/errors";
+import { fetchManualJobPage } from "@server/services/manualJobPage";
 import { JSDOM } from "jsdom";
 
 export type PageTextContent = {
@@ -29,50 +30,31 @@ export async function fetchPageText(
   url: string,
   opts: { timeoutMs?: number; maxChars?: number } = {},
 ): Promise<PageTextContent | null> {
-  const controller = new AbortController();
   const timeoutMs = opts.timeoutMs ?? 15_000;
   const maxChars = opts.maxChars ?? 40_000;
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = AbortSignal.timeout(timeoutMs);
 
+  let html: string;
   try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        Accept:
-          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const html = await response.text();
-    const extracted = extractTextFromHtml(html);
-    if (!extracted.text) return null;
-
-    return {
-      title: extracted.title,
-      description: extracted.description,
-      text: extracted.text.slice(0, maxChars),
-    };
-  } catch (error) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "name" in error &&
-      error.name === "AbortError"
-    ) {
+    // Shared guard: public destinations only (DNS-checked), capped redirects and body size.
+    html = await fetchManualJobPage(url, signal);
+  } catch {
+    if (signal.aborted) {
       throw requestTimeout(
         `Investigator fetch timed out after ${timeoutMs}ms for ${url}.`,
       );
     }
-    throw error;
-  } finally {
-    clearTimeout(timeout);
+    return null;
   }
+
+  const extracted = extractTextFromHtml(html);
+  if (!extracted.text) return null;
+
+  return {
+    title: extracted.title,
+    description: extracted.description,
+    text: extracted.text.slice(0, maxChars),
+  };
 }
 
 export function extractTextFromHtml(html: string): PageTextContent {

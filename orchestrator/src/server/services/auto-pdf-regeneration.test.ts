@@ -27,6 +27,15 @@ vi.mock("@server/tenancy/context", () => ({
   getActiveTenantId: vi.fn(() => "tenant-test"),
 }));
 
+vi.mock("@server/tenancy/private-scope", () => ({
+  getPrivateDataScope: vi.fn(() => ({
+    tenantId: "tenant-test",
+    userId: null,
+    enforceUserIsolation: false,
+    scopeKey: "tenant-test",
+  })),
+}));
+
 vi.mock("./pdf-fingerprint", () => ({
   resolvePdfFingerprintContext: vi.fn().mockResolvedValue({
     version: "v1",
@@ -35,13 +44,20 @@ vi.mock("./pdf-fingerprint", () => ({
     designResumeUpdatedAt: null,
     pdfRenderer: "latex",
     typstTheme: "classic",
+    pdfPaperSize: "auto",
     rxresumeBaseResumeId: null,
+    resumeProjects: {
+      maxProjects: 3,
+      lockedProjectIds: [],
+      aiSelectableProjectIds: [],
+    },
   }),
   getJobPdfFreshness: vi.fn((job: { pdfFingerprint?: string | null }) =>
     job.pdfFingerprint === "fresh" ? "current" : "stale",
   ),
 }));
 
+import { getPrivateDataScope } from "@server/tenancy/private-scope";
 import {
   enqueueAutoPdfRegenerationForSettingsChanges,
   shouldEnqueueTailoringAutoPdfRegeneration,
@@ -51,6 +67,12 @@ import { resolvePdfFingerprintContext } from "./pdf-fingerprint";
 describe("auto PDF regeneration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getPrivateDataScope).mockReturnValue({
+      tenantId: "tenant-test",
+      userId: null,
+      enforceUserIsolation: false,
+      scopeKey: "tenant-test",
+    });
     mocks.enqueue.mockResolvedValue({
       id: "queue-job-1",
       queue: "auto_pdf_regeneration",
@@ -74,7 +96,13 @@ describe("auto PDF regeneration", () => {
       typstTextColor: null,
       typstBackgroundColor: null,
       typstSecondaryBackgroundColor: null,
+      pdfPaperSize: "auto",
       rxresumeBaseResumeId: null,
+      resumeProjects: {
+        maxProjects: 3,
+        lockedProjectIds: [],
+        aiSelectableProjectIds: [],
+      },
     });
   });
 
@@ -120,22 +148,77 @@ describe("auto PDF regeneration", () => {
       "auto_pdf_regeneration",
       expect.objectContaining({
         tenantId: "tenant-test",
+        userId: null,
         jobId: "job-1",
         reason: "settings_changed",
         requestedBy: "user",
       }),
-      { dedupeKey: "tenant-test:job-1" },
+      { dedupeKey: "tenant-test:tenant:job-1" },
     );
     expect(mocks.enqueue).toHaveBeenNthCalledWith(
       2,
       "auto_pdf_regeneration",
       expect.objectContaining({
         tenantId: "tenant-test",
+        userId: null,
         jobId: "job-2",
         reason: "settings_changed",
         requestedBy: "user",
       }),
-      { dedupeKey: "tenant-test:job-2" },
+      { dedupeKey: "tenant-test:tenant:job-2" },
+    );
+  });
+
+  it("invalidates generated PDFs when resume project policy changes", async () => {
+    mocks.getReadyJobsWithGeneratedPdfs.mockResolvedValue([
+      createJob({
+        id: "job-project-policy",
+        status: "ready",
+        pdfPath: "data/pdfs/job-project-policy.pdf",
+        pdfSource: "generated",
+        pdfFingerprint: "stale",
+      }),
+    ]);
+
+    expect(
+      await enqueueAutoPdfRegenerationForSettingsChanges({
+        updatedSettingKeys: ["resumeProjects"],
+        requestedBy: "user",
+      }),
+    ).toBe(1);
+  });
+
+  it("carries hosted user ownership into queued regeneration jobs", async () => {
+    vi.mocked(getPrivateDataScope).mockReturnValue({
+      tenantId: "tenant-hosted",
+      userId: "user-a",
+      enforceUserIsolation: true,
+      scopeKey: "tenant-hosted:user-a",
+    });
+    mocks.getReadyJobsWithGeneratedPdfs.mockResolvedValue([
+      createJob({
+        id: "job-hosted",
+        status: "ready",
+        pdfPath: "data/pdfs/job-hosted.pdf",
+        pdfSource: "generated",
+        pdfFingerprint: "stale",
+      }),
+    ]);
+
+    const enqueued = await enqueueAutoPdfRegenerationForSettingsChanges({
+      updatedSettingKeys: ["pdfRenderer"],
+      requestedBy: "user",
+    });
+
+    expect(enqueued).toBe(1);
+    expect(mocks.enqueue).toHaveBeenCalledWith(
+      "auto_pdf_regeneration",
+      expect.objectContaining({
+        tenantId: "tenant-hosted",
+        userId: "user-a",
+        jobId: "job-hosted",
+      }),
+      { dedupeKey: "tenant-hosted:user-a:job-hosted" },
     );
   });
 
@@ -167,7 +250,31 @@ describe("auto PDF regeneration", () => {
     expect(mocks.enqueue).toHaveBeenCalledWith(
       "auto_pdf_regeneration",
       expect.objectContaining({ jobId: "job-stale" }),
-      { dedupeKey: "tenant-test:job-stale" },
+      { dedupeKey: "tenant-test:tenant:job-stale" },
+    );
+  });
+
+  it("enqueues paper size changes regardless of the active renderer", async () => {
+    mocks.getReadyJobsWithGeneratedPdfs.mockResolvedValue([
+      createJob({
+        id: "job-1",
+        status: "ready",
+        pdfPath: "data/pdfs/job-1.pdf",
+        pdfSource: "generated",
+        pdfFingerprint: "stale",
+      }),
+    ]);
+
+    const enqueued = await enqueueAutoPdfRegenerationForSettingsChanges({
+      updatedSettingKeys: ["pdfPaperSize"],
+      requestedBy: "user",
+    });
+
+    expect(enqueued).toBe(1);
+    expect(mocks.enqueue).toHaveBeenCalledWith(
+      "auto_pdf_regeneration",
+      expect.objectContaining({ jobId: "job-1", reason: "settings_changed" }),
+      expect.anything(),
     );
   });
 
@@ -196,7 +303,13 @@ describe("auto PDF regeneration", () => {
       typstTextColor: null,
       typstBackgroundColor: null,
       typstSecondaryBackgroundColor: null,
+      pdfPaperSize: "auto",
       rxresumeBaseResumeId: null,
+      resumeProjects: {
+        maxProjects: 3,
+        lockedProjectIds: [],
+        aiSelectableProjectIds: [],
+      },
     });
     mocks.getReadyJobsWithGeneratedPdfs.mockResolvedValue([
       createJob({
@@ -217,7 +330,7 @@ describe("auto PDF regeneration", () => {
     expect(mocks.enqueue).toHaveBeenCalledWith(
       "auto_pdf_regeneration",
       expect.objectContaining({ jobId: "job-typst" }),
-      { dedupeKey: "tenant-test:job-typst" },
+      { dedupeKey: "tenant-test:tenant:job-typst" },
     );
   });
 

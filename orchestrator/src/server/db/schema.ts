@@ -6,6 +6,7 @@ import {
   APPLICATION_OUTCOMES,
   APPLICATION_STAGES,
   APPLICATION_TASK_TYPES,
+  HOSTED_USAGE_ACTIONS,
   INTERVIEW_OUTCOMES,
   INTERVIEW_TYPES,
   JOB_CHAT_MESSAGE_ROLES,
@@ -17,6 +18,7 @@ import {
   POST_APPLICATION_PROVIDERS,
   POST_APPLICATION_RELEVANCE_DECISIONS,
   POST_APPLICATION_SYNC_RUN_STATUSES,
+  SSO_PROVIDERS,
 } from "@shared/types";
 import { sql } from "drizzle-orm";
 import {
@@ -25,6 +27,7 @@ import {
   real,
   sqliteTable,
   text,
+  unique,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
@@ -34,8 +37,8 @@ export const users = sqliteTable(
     id: text("id").primaryKey(),
     username: text("username").notNull(),
     displayName: text("display_name"),
-    passwordHash: text("password_hash").notNull(),
-    passwordSalt: text("password_salt").notNull(),
+    passwordHash: text("password_hash"),
+    passwordSalt: text("password_salt"),
     isSystemAdmin: integer("is_system_admin", { mode: "boolean" })
       .notNull()
       .default(false),
@@ -83,6 +86,116 @@ export const tenantMemberships = sqliteTable(
   }),
 );
 
+export const accountSubscriptions = sqliteTable(
+  "account_subscriptions",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    stripeCustomerId: text("stripe_customer_id").notNull(),
+    stripeSubscriptionId: text("stripe_subscription_id"),
+    stripeSubscriptionCreatedAt: integer("stripe_subscription_created_at", {
+      mode: "number",
+    }),
+    stripePriceId: text("stripe_price_id"),
+    stripeStatus: text("stripe_status"),
+    currentPeriodEnd: integer("current_period_end", { mode: "number" }),
+    cancelAtPeriodEnd: integer("cancel_at_period_end", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  },
+  (table) => ({
+    tenantUserUnique: uniqueIndex(
+      "idx_account_subscriptions_tenant_user_unique",
+    ).on(table.tenantId, table.userId),
+    customerUnique: uniqueIndex("idx_account_subscriptions_customer_unique").on(
+      table.stripeCustomerId,
+    ),
+    subscriptionUnique: uniqueIndex(
+      "idx_account_subscriptions_subscription_unique",
+    ).on(table.stripeSubscriptionId),
+  }),
+);
+
+export const HOSTED_USAGE_RESERVATION_STATUSES = [
+  "reserved",
+  "settled",
+  "refunded",
+] as const;
+
+export const hostedUsageCounters = sqliteTable(
+  "hosted_usage_counters",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    period: text("period").notNull(),
+    action: text("action", { enum: HOSTED_USAGE_ACTIONS }).notNull(),
+    usedUnits: integer("used_units").notNull().default(0),
+    reservedUnits: integer("reserved_units").notNull().default(0),
+    limitUnits: integer("limit_units").notNull(),
+    createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  },
+  (table) => ({
+    tenantUserPeriodActionUnique: uniqueIndex(
+      "idx_hosted_usage_counters_tenant_user_period_action_unique",
+    ).on(table.tenantId, table.userId, table.period, table.action),
+    tenantUserPeriodIndex: index(
+      "idx_hosted_usage_counters_tenant_user_period",
+    ).on(table.tenantId, table.userId, table.period),
+  }),
+);
+
+export const hostedUsageReservations = sqliteTable(
+  "hosted_usage_reservations",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    period: text("period").notNull(),
+    action: text("action", { enum: HOSTED_USAGE_ACTIONS }).notNull(),
+    reservedUnits: integer("reserved_units").notNull(),
+    usedUnits: integer("used_units").notNull().default(0),
+    refundedUnits: integer("refunded_units").notNull().default(0),
+    status: text("status", {
+      enum: HOSTED_USAGE_RESERVATION_STATUSES,
+    })
+      .notNull()
+      .default("reserved"),
+    idempotencyKey: text("idempotency_key"),
+    createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  },
+  (table) => ({
+    tenantUserPeriodIndex: index(
+      "idx_hosted_usage_reservations_tenant_user_period",
+    ).on(table.tenantId, table.userId, table.period),
+    tenantUserPeriodActionIdempotencyUnique: uniqueIndex(
+      "idx_hosted_usage_reservations_idempotency_unique",
+    ).on(
+      table.tenantId,
+      table.userId,
+      table.period,
+      table.action,
+      table.idempotencyKey,
+    ),
+  }),
+);
+
 export const jobs = sqliteTable(
   "jobs",
   {
@@ -91,6 +204,9 @@ export const jobs = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
 
     // From crawler
     source: text("source").notNull().default("gradcracker"),
@@ -184,12 +300,12 @@ export const jobs = sqliteTable(
     updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
   },
   (table) => ({
-    tenantJobUrlUnique: uniqueIndex("idx_jobs_tenant_job_url_unique").on(
+    tenantUserJobUrlUnique: uniqueIndex(
+      "idx_jobs_tenant_user_job_url_unique",
+    ).on(table.tenantId, sql`coalesce(${table.userId}, '')`, table.jobUrl),
+    tenantStatusIndex: index("idx_jobs_tenant_user_status").on(
       table.tenantId,
-      table.jobUrl,
-    ),
-    tenantStatusIndex: index("idx_jobs_tenant_status").on(
-      table.tenantId,
+      table.userId,
       table.status,
     ),
     tenantDiscoveredAtIndex: index("idx_jobs_tenant_discovered_at").on(
@@ -205,6 +321,9 @@ export const stageEvents = sqliteTable("stage_events", {
     .notNull()
     .default("tenant_default")
     .references(() => tenants.id, { onDelete: "cascade" }),
+  userId: text("user_id").references(() => users.id, {
+    onDelete: "cascade",
+  }),
   applicationId: text("application_id")
     .notNull()
     .references(() => jobs.id, { onDelete: "cascade" }),
@@ -223,6 +342,9 @@ export const tasks = sqliteTable("tasks", {
     .notNull()
     .default("tenant_default")
     .references(() => tenants.id, { onDelete: "cascade" }),
+  userId: text("user_id").references(() => users.id, {
+    onDelete: "cascade",
+  }),
   applicationId: text("application_id")
     .notNull()
     .references(() => jobs.id, { onDelete: "cascade" }),
@@ -243,6 +365,9 @@ export const jobNotes = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     jobId: text("job_id")
       .notNull()
       .references(() => jobs.id, { onDelete: "cascade" }),
@@ -265,6 +390,9 @@ export const interviews = sqliteTable("interviews", {
     .notNull()
     .default("tenant_default")
     .references(() => tenants.id, { onDelete: "cascade" }),
+  userId: text("user_id").references(() => users.id, {
+    onDelete: "cascade",
+  }),
   applicationId: text("application_id")
     .notNull()
     .references(() => jobs.id, { onDelete: "cascade" }),
@@ -280,6 +408,9 @@ export const pipelineRuns = sqliteTable("pipeline_runs", {
     .notNull()
     .default("tenant_default")
     .references(() => tenants.id, { onDelete: "cascade" }),
+  userId: text("user_id").references(() => users.id, {
+    onDelete: "cascade",
+  }),
   startedAt: text("started_at").notNull().default(sql`(datetime('now'))`),
   completedAt: text("completed_at"),
   status: text("status", {
@@ -296,6 +427,31 @@ export const pipelineRuns = sqliteTable("pipeline_runs", {
   resultSummary: text("result_summary", { mode: "json" }),
 });
 
+export const pipelineSearchPresets = sqliteTable(
+  "pipeline_search_presets",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .default("tenant_default")
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    name: text("name").notNull(),
+    config: text("config", { mode: "json" }).notNull(),
+    lastUsedAt: text("last_used_at"),
+    createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  },
+  (table) => ({
+    tenantUserNameUnique: uniqueIndex(
+      "idx_pipeline_search_presets_tenant_user_name_unique",
+    ).on(table.tenantId, table.userId, table.name),
+    tenantUserUpdatedIndex: index(
+      "idx_pipeline_search_presets_tenant_user_updated",
+    ).on(table.tenantId, table.userId, table.updatedAt),
+  }),
+);
+
 export const jobChatThreads = sqliteTable(
   "job_chat_threads",
   {
@@ -304,6 +460,9 @@ export const jobChatThreads = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     jobId: text("job_id")
       .notNull()
       .references(() => jobs.id, { onDelete: "cascade" }),
@@ -332,6 +491,9 @@ export const jobChatMessages = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     threadId: text("thread_id")
       .notNull()
       .references(() => jobChatThreads.id, { onDelete: "cascade" }),
@@ -369,6 +531,9 @@ export const jobChatRuns = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     threadId: text("thread_id")
       .notNull()
       .references(() => jobChatThreads.id, { onDelete: "cascade" }),
@@ -403,14 +568,18 @@ export const settings = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     key: text("key").notNull(),
     value: text("value").notNull(),
     createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
     updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
   },
   (table) => ({
-    tenantKeyUnique: uniqueIndex("idx_settings_tenant_key_unique").on(
+    tenantUserKeyUnique: uniqueIndex("idx_settings_tenant_user_key_unique").on(
       table.tenantId,
+      sql`coalesce(${table.userId}, '')`,
       table.key,
     ),
   }),
@@ -596,12 +765,42 @@ export const authSessions = sqliteTable(
   }),
 );
 
+export const ssoIdentities = sqliteTable(
+  "sso_identities",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .default("tenant_default")
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider", { enum: SSO_PROVIDERS }).notNull(),
+    issuer: text("issuer").notNull(),
+    subject: text("subject").notNull(),
+    email: text("email"),
+    displayName: text("display_name"),
+    createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  },
+  (table) => ({
+    providerIdentityUnique: unique().on(
+      table.provider,
+      table.issuer,
+      table.subject,
+    ),
+    userIndex: index("idx_sso_identities_user_id").on(table.userId),
+  }),
+);
+
 export const designResumeDocuments = sqliteTable("design_resume_documents", {
   id: text("id").primaryKey(),
   tenantId: text("tenant_id")
     .notNull()
     .default("tenant_default")
     .references(() => tenants.id, { onDelete: "cascade" }),
+  userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
   title: text("title").notNull(),
   resumeJson: text("resume_json", { mode: "json" }).notNull(),
   revision: integer("revision").notNull().default(1),
@@ -620,6 +819,9 @@ export const designResumeAssets = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     documentId: text("document_id")
       .notNull()
       .references(() => designResumeDocuments.id, { onDelete: "cascade" }),
@@ -648,6 +850,9 @@ export const jobDocuments = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     jobId: text("job_id")
       .notNull()
       .references(() => jobs.id, { onDelete: "cascade" }),
@@ -675,6 +880,9 @@ export const postApplicationIntegrations = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     provider: text("provider", { enum: POST_APPLICATION_PROVIDERS }).notNull(),
     accountKey: text("account_key").notNull().default("default"),
     displayName: text("display_name"),
@@ -690,8 +898,13 @@ export const postApplicationIntegrations = sqliteTable(
   },
   (table) => ({
     providerAccountUnique: uniqueIndex(
-      "idx_post_app_integrations_tenant_provider_account_unique",
-    ).on(table.tenantId, table.provider, table.accountKey),
+      "idx_post_app_integrations_tenant_user_provider_account_unique",
+    ).on(
+      table.tenantId,
+      sql`coalesce(${table.userId}, '')`,
+      table.provider,
+      table.accountKey,
+    ),
   }),
 );
 
@@ -703,6 +916,9 @@ export const postApplicationSyncRuns = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     provider: text("provider", { enum: POST_APPLICATION_PROVIDERS }).notNull(),
     accountKey: text("account_key").notNull().default("default"),
     integrationId: text("integration_id").references(
@@ -741,6 +957,9 @@ export const postApplicationMessages = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     provider: text("provider", { enum: POST_APPLICATION_PROVIDERS }).notNull(),
     accountKey: text("account_key").notNull().default("default"),
     integrationId: text("integration_id").references(
@@ -794,9 +1013,10 @@ export const postApplicationMessages = sqliteTable(
   },
   (table) => ({
     providerAccountExternalMessageUnique: uniqueIndex(
-      "idx_post_app_messages_tenant_provider_account_external_unique",
+      "idx_post_app_messages_tenant_user_provider_account_external_unique",
     ).on(
       table.tenantId,
+      sql`coalesce(${table.userId}, '')`,
       table.provider,
       table.accountKey,
       table.externalMessageId,
@@ -815,6 +1035,9 @@ export const tracerLinks = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     token: text("token").notNull().unique(),
     jobId: text("job_id")
       .notNull()
@@ -829,9 +1052,10 @@ export const tracerLinks = sqliteTable(
   },
   (table) => ({
     jobPathDestinationUnique: uniqueIndex(
-      "idx_tracer_links_tenant_job_source_destination_unique",
+      "idx_tracer_links_tenant_user_job_source_destination_unique",
     ).on(
       table.tenantId,
+      sql`coalesce(${table.userId}, '')`,
       table.jobId,
       table.sourcePath,
       table.destinationUrlHash,
@@ -848,6 +1072,9 @@ export const tracerClickEvents = sqliteTable(
       .notNull()
       .default("tenant_default")
       .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     tracerLinkId: text("tracer_link_id")
       .notNull()
       .references(() => tracerLinks.id, { onDelete: "cascade" }),
@@ -1201,10 +1428,18 @@ export const investigatorTimelineEvents = sqliteTable(
 
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
+export type SsoIdentityRow = typeof ssoIdentities.$inferSelect;
+export type NewSsoIdentityRow = typeof ssoIdentities.$inferInsert;
 export type TenantRow = typeof tenants.$inferSelect;
 export type NewTenantRow = typeof tenants.$inferInsert;
 export type TenantMembershipRow = typeof tenantMemberships.$inferSelect;
 export type NewTenantMembershipRow = typeof tenantMemberships.$inferInsert;
+export type HostedUsageCounterRow = typeof hostedUsageCounters.$inferSelect;
+export type NewHostedUsageCounterRow = typeof hostedUsageCounters.$inferInsert;
+export type HostedUsageReservationRow =
+  typeof hostedUsageReservations.$inferSelect;
+export type NewHostedUsageReservationRow =
+  typeof hostedUsageReservations.$inferInsert;
 export type JobRow = typeof jobs.$inferSelect;
 export type NewJobRow = typeof jobs.$inferInsert;
 export type StageEventRow = typeof stageEvents.$inferSelect;
@@ -1219,6 +1454,9 @@ export type InterviewRow = typeof interviews.$inferSelect;
 export type NewInterviewRow = typeof interviews.$inferInsert;
 export type PipelineRunRow = typeof pipelineRuns.$inferSelect;
 export type NewPipelineRunRow = typeof pipelineRuns.$inferInsert;
+export type PipelineSearchPresetRow = typeof pipelineSearchPresets.$inferSelect;
+export type NewPipelineSearchPresetRow =
+  typeof pipelineSearchPresets.$inferInsert;
 export type JobChatThreadRow = typeof jobChatThreads.$inferSelect;
 export type NewJobChatThreadRow = typeof jobChatThreads.$inferInsert;
 export type JobChatMessageRow = typeof jobChatMessages.$inferSelect;

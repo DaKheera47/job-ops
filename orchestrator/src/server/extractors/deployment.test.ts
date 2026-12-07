@@ -53,6 +53,62 @@ describe("extractor deployment config", () => {
     );
   });
 
+  it("ships the FreeHire extractor in Docker runtime images", async () => {
+    const dockerfile = await readFile(resolve(process.cwd(), "../Dockerfile"), {
+      encoding: "utf8",
+    });
+
+    expect(dockerfile).toContain(
+      "COPY extractors/freehire/package*.json ./extractors/freehire/",
+    );
+    expect(dockerfile).toContain(
+      "COPY extractors/freehire ./extractors/freehire",
+    );
+  });
+
+  it("ships the EuroJobs extractor in Docker runtime images", async () => {
+    const dockerfile = await readFile(resolve(process.cwd(), "../Dockerfile"), {
+      encoding: "utf8",
+    });
+
+    expect(dockerfile).toContain(
+      "COPY extractors/eurojobs/package*.json ./extractors/eurojobs/",
+    );
+    expect(dockerfile).toContain(
+      "COPY extractors/eurojobs ./extractors/eurojobs",
+    );
+  });
+
+  it("does not install a vanilla Node Playwright Firefox binary", async () => {
+    // Camoufox is the only supported browser in production. The vanilla Firefox
+    // fallback was removed so that a missing Camoufox binary surfaces as a hard
+    // failure rather than silently degrading anti-detection. Keeping this
+    // assertion prevents the fallback from being accidentally reintroduced.
+    const dockerfile = await readFile(resolve(process.cwd(), "../Dockerfile"), {
+      encoding: "utf8",
+    });
+
+    expect(dockerfile).not.toContain(
+      "./node_modules/.bin/playwright install firefox",
+    );
+  });
+
+  it("bakes Camoufox GeoLite data during Docker builds", async () => {
+    const dockerfile = await readFile(resolve(process.cwd(), "../Dockerfile"), {
+      encoding: "utf8",
+    });
+    const fetchScript = await readFile(
+      resolve(process.cwd(), "../scripts/camoufox-fetch.mjs"),
+      { encoding: "utf8" },
+    );
+
+    expect(dockerfile).toContain("node ./scripts/camoufox-fetch.mjs");
+    expect(fetchScript).toContain(
+      'import { downloadMmdb } from "@camoufox/camoufox/dist/geolocation.js";',
+    );
+    expect(fetchScript).toContain("await downloadMmdb();");
+  });
+
   it("syncs the Naukri extractor in compose development mode", async () => {
     const composeFile = await readFile(
       resolve(process.cwd(), "../docker-compose.yml"),
@@ -71,6 +127,26 @@ describe("extractor deployment config", () => {
 
     expect(composeFile).toContain("path: ./extractors/jobindex/src");
     expect(composeFile).toContain("target: /app/extractors/jobindex/src");
+  });
+
+  it("syncs the FreeHire extractor in compose development mode", async () => {
+    const composeFile = await readFile(
+      resolve(process.cwd(), "../docker-compose.yml"),
+      { encoding: "utf8" },
+    );
+
+    expect(composeFile).toContain("path: ./extractors/freehire/src");
+    expect(composeFile).toContain("target: /app/extractors/freehire/src");
+  });
+
+  it("syncs the EuroJobs extractor in compose development mode", async () => {
+    const composeFile = await readFile(
+      resolve(process.cwd(), "../docker-compose.yml"),
+      { encoding: "utf8" },
+    );
+
+    expect(composeFile).toContain("path: ./extractors/eurojobs/src");
+    expect(composeFile).toContain("target: /app/extractors/eurojobs/src");
   });
 
   it("syncs the Workday career board package in compose development mode", async () => {

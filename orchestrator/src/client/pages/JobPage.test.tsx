@@ -1,11 +1,14 @@
-import { createJob } from "@shared/testing/factories.js";
+import { createAppSettings, createJob } from "@shared/testing/factories.js";
 import type { Job, JobNote } from "@shared/types.js";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { celebrateOffer } from "@/client/lib/celebrate";
 import { editorHtmlToMarkdown } from "@/client/lib/jobNoteContent";
+import * as privatePdf from "@/client/lib/private-pdf";
+import { queryKeys } from "@/client/lib/queryKeys";
 import * as api from "../api";
 import { renderWithQueryClient } from "../test/renderWithQueryClient";
 import { JobPage } from "./JobPage";
@@ -73,10 +76,15 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
 
 vi.mock("../api", () => ({
   getJob: vi.fn(),
+  deleteJob: vi.fn(),
   getJobStageEvents: vi.fn(),
   getJobTasks: vi.fn(),
   getJobNotes: vi.fn(),
+  getProfile: vi.fn(),
+  getSettings: vi.fn(),
+  getResumeProjectsCatalog: vi.fn(),
   getJobEmails: vi.fn(),
+  getJobDocuments: vi.fn(),
   createJobNote: vi.fn(),
   updateJobNote: vi.fn(),
   deleteJobNote: vi.fn(),
@@ -88,6 +96,12 @@ vi.mock("../api", () => ({
   rescoreJob: vi.fn(),
   generateJobPdf: vi.fn(),
   checkSponsor: vi.fn(),
+}));
+
+vi.mock("@/client/lib/private-pdf", () => ({
+  createJobPdfObjectUrl: vi.fn().mockResolvedValue("blob:job-pdf"),
+  downloadJobPdf: vi.fn().mockResolvedValue(undefined),
+  openJobPdf: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../components/JobHeader", () => ({
@@ -109,7 +123,39 @@ vi.mock("../components/JobDetailsEditDrawer", () => ({
 }));
 
 vi.mock("../components/LogEventModal", () => ({
-  LogEventModal: () => null,
+  LogEventModal: ({ isOpen, onLog }: any) =>
+    isOpen ? (
+      <div data-testid="log-event-modal">
+        <button
+          type="button"
+          data-testid="mock-log-submit"
+          onClick={() =>
+            onLog({
+              stage: "offer",
+              title: "Offer Received",
+              date: "2026-06-12",
+              notes: "Got an offer!",
+            })
+          }
+        >
+          Submit Log Event
+        </button>
+        <button
+          type="button"
+          data-testid="mock-log-rejected"
+          onClick={() =>
+            onLog({
+              stage: "rejected",
+              title: "Rejected",
+              date: "2026-06-12",
+              notes: "Position filled",
+            })
+          }
+        >
+          Submit Rejected Event
+        </button>
+      </div>
+    ) : null,
 }));
 
 vi.mock("./job-page/JobPageRightSidebar", () => ({
@@ -152,6 +198,10 @@ vi.mock("@client/hooks/useQueryErrorToast", () => ({
   useQueryErrorToast: vi.fn(),
 }));
 
+vi.mock("@/client/lib/celebrate", () => ({
+  celebrateOffer: vi.fn(),
+}));
+
 vi.mock("sonner", () => ({
   toast: {
     success: vi.fn(),
@@ -165,6 +215,11 @@ beforeEach(() => {
   notesStore = [];
 
   vi.mocked(api.getJob).mockResolvedValue(createJob() as Job);
+  vi.mocked(api.deleteJob).mockResolvedValue(undefined);
+  vi.mocked(api.getProfile).mockResolvedValue({});
+  vi.mocked(api.getSettings).mockResolvedValue(createAppSettings());
+  vi.mocked(api.getResumeProjectsCatalog).mockResolvedValue([]);
+  vi.mocked(api.getJobDocuments).mockResolvedValue([]);
   vi.mocked(api.getJobStageEvents).mockResolvedValue([]);
   vi.mocked(api.getJobTasks).mockResolvedValue([
     {
@@ -249,6 +304,86 @@ const renderJobPage = (initialEntry: RouterInitialEntry = "/job/job-1/notes") =>
       </Routes>
     </MemoryRouter>,
   );
+
+describe("JobPage deletion", () => {
+  it("requires confirmation and does nothing when cancelled", async () => {
+    renderJobPage("/job/job-1/timeline");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete job" }));
+    expect(api.deleteJob).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "This cannot be undone",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(api.deleteJob).not.toHaveBeenCalled();
+    expect(screen.getByTestId("location-probe")).toHaveTextContent(
+      "/job/job-1/timeline",
+    );
+  });
+
+  it("clears deleted-job caches, refreshes lists, and returns to the entry page", async () => {
+    const { queryClient } = renderJobPage({
+      pathname: "/job/job-1",
+      state: { jobPageBackTo: "/jobs/ready?q=backend" },
+    });
+    await screen.findByRole("button", { name: "Delete job" });
+    queryClient.setQueryDefaults(queryKeys.jobs.all, { gcTime: Infinity });
+    const otherJob = createJob({ id: "other-job" });
+    queryClient.setQueryData(queryKeys.jobs.detail(otherJob.id), otherJob);
+    const listKey = queryKeys.jobs.list();
+    queryClient.setQueryData(listKey, { jobs: [createJob(), otherJob] });
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete job" }));
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("location-probe")).toHaveTextContent(
+        "/jobs/ready?q=backend",
+      ),
+    );
+    expect(api.deleteJob).toHaveBeenCalledExactlyOnceWith("job-1");
+    expect(
+      queryClient.getQueryData(queryKeys.jobs.detail("job-1")),
+    ).toBeUndefined();
+    expect(
+      queryClient.getQueryData(queryKeys.jobs.detail(otherJob.id)),
+    ).toEqual(otherJob);
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(toast.success).toHaveBeenCalledWith("Job deleted");
+  });
+
+  it("keeps the job and shows the server error when deletion fails", async () => {
+    vi.mocked(api.deleteJob).mockRejectedValueOnce(
+      new Error("This job is being processed. Try again when it finishes."),
+    );
+    const { queryClient } = renderJobPage("/job/job-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Delete job" }));
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "This job is being processed. Try again when it finishes.",
+      ),
+    );
+    expect(
+      queryClient.getQueryData(queryKeys.jobs.detail("job-1")),
+    ).toBeDefined();
+    expect(screen.getByTestId("location-probe")).toHaveTextContent(
+      "/job/job-1",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+});
 
 describe("JobPage notes", () => {
   it("renders notes at the public /notes URL", async () => {
@@ -440,6 +575,157 @@ describe("JobPage timeline actions", () => {
       ).toBeInTheDocument(),
     );
   });
+
+  it("logs a rejected stage event for an applied job", async () => {
+    vi.mocked(api.getJob).mockResolvedValue(
+      createJob({ status: "applied" }) as Job,
+    );
+    vi.mocked(api.transitionJobStage).mockResolvedValue({
+      id: "evt-rejected",
+      applicationId: "job-1",
+      title: "Rejected",
+      groupId: null,
+      fromStage: "applied",
+      toStage: "closed",
+      occurredAt: 1_781_222_400,
+      metadata: {
+        eventLabel: "Rejected",
+        note: "Position filled",
+        reasonCode: "job_page_manual_stage",
+        actor: "user",
+        eventType: "status_update",
+      },
+      outcome: "rejected",
+    });
+
+    renderJobPage("/job/job-1");
+
+    fireEvent.click(await screen.findByRole("button", { name: /log event/i }));
+    fireEvent.click(await screen.findByTestId("mock-log-rejected"));
+
+    await waitFor(() =>
+      expect(api.transitionJobStage).toHaveBeenCalledWith(
+        "job-1",
+        expect.objectContaining({
+          toStage: "closed",
+          outcome: "rejected",
+          metadata: expect.objectContaining({
+            eventLabel: "Rejected",
+            note: "Position filled",
+            reasonCode: "job_page_manual_stage",
+            actor: "user",
+            eventType: "status_update",
+          }),
+        }),
+      ),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("Event logged");
+    expect(celebrateOffer).not.toHaveBeenCalled();
+  });
+
+  it("logs an offer stage event for an applied job on the timeline view and celebrates", async () => {
+    vi.mocked(api.getJob).mockResolvedValue(
+      createJob({ status: "applied" }) as Job,
+    );
+    vi.mocked(api.transitionJobStage).mockResolvedValue({
+      id: "evt-offer",
+      applicationId: "job-1",
+      title: "Offer Received",
+      groupId: null,
+      fromStage: "applied",
+      toStage: "offer",
+      occurredAt: 1_781_222_400,
+      metadata: null,
+      outcome: null,
+    });
+
+    const { queryClient } = renderJobPage("/job/job-1/timeline");
+    queryClient.setQueryDefaults(queryKeys.jobs.all, { gcTime: Infinity });
+    const listKey = queryKeys.jobs.list();
+    queryClient.setQueryData(listKey, {
+      jobs: [createJob({ status: "applied" })],
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /log event/i }));
+    fireEvent.click(await screen.findByTestId("mock-log-submit"));
+
+    await waitFor(() =>
+      expect(api.transitionJobStage).toHaveBeenCalledWith(
+        "job-1",
+        expect.objectContaining({
+          toStage: "offer",
+          outcome: null,
+        }),
+      ),
+    );
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("Event logged");
+    expect(celebrateOffer).toHaveBeenCalled();
+  });
+
+  it("shows an error toast when logging a stage event fails for an applied job", async () => {
+    vi.mocked(api.getJob).mockResolvedValue(
+      createJob({ status: "applied" }) as Job,
+    );
+    vi.mocked(api.transitionJobStage).mockRejectedValueOnce(
+      new Error("Stage update failed"),
+    );
+
+    renderJobPage("/job/job-1");
+
+    fireEvent.click(await screen.findByRole("button", { name: /log event/i }));
+    fireEvent.click(await screen.findByTestId("mock-log-rejected"));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Stage update failed"),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("hides log event when an applied job is already closed", async () => {
+    vi.mocked(api.getJob).mockResolvedValue(
+      createJob({ status: "applied" }) as Job,
+    );
+    vi.mocked(api.getJobStageEvents).mockResolvedValue([
+      {
+        id: "evt-closed",
+        applicationId: "job-1",
+        title: "Rejected",
+        groupId: null,
+        fromStage: "applied",
+        toStage: "closed",
+        occurredAt: 1_781_222_400,
+        metadata: null,
+        outcome: "rejected",
+      },
+    ]);
+
+    renderJobPage("/job/job-1/timeline");
+
+    expect(
+      await screen.findByText(
+        "This application is closed. Stage logging is disabled.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /log event/i })).toBeNull();
+  });
+
+  it("blocks stage logging when job is not applied or in progress", async () => {
+    vi.mocked(api.getJob).mockResolvedValue(
+      createJob({ status: "ready" }) as Job,
+    );
+
+    renderJobPage("/job/job-1/timeline");
+
+    expect(
+      await screen.findByText(
+        "Mark this job as applied to start tracking application stages.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /log event/i })).toBeNull();
+  });
 });
 
 describe("JobPage emails", () => {
@@ -452,6 +738,79 @@ describe("JobPage emails", () => {
       "border-input",
     );
     expect(api.getJobEmails).toHaveBeenCalledWith("job-1", { limit: 100 });
+  });
+});
+
+describe("JobPage project count", () => {
+  it("counts must-include projects when the job-specific selection is empty", async () => {
+    const projectIds = ["mumtaz-urdu", "jobops", "indus-marine"];
+    const appSettings = createAppSettings();
+    appSettings.resumeProjects.value = {
+      maxProjects: 3,
+      lockedProjectIds: projectIds,
+      aiSelectableProjectIds: [],
+    };
+    vi.mocked(api.getSettings).mockResolvedValue(appSettings);
+    vi.mocked(api.getJob).mockResolvedValue(
+      createJob({ selectedProjectIds: "" }) as Job,
+    );
+    vi.mocked(api.getResumeProjectsCatalog).mockResolvedValue(
+      projectIds.map((id) => ({
+        id,
+        name: id,
+        description: "",
+        date: "",
+        isVisibleInBase: true,
+      })),
+    );
+
+    renderJobPage("/job/job-1");
+
+    const projectsLabel = await screen.findByText("Projects Chosen");
+    await waitFor(() =>
+      expect(projectsLabel.parentElement).toHaveTextContent("3"),
+    );
+  });
+});
+
+describe("JobPage PDF filenames", () => {
+  it("downloads resume PDFs with language-aware German transliteration", async () => {
+    vi.mocked(api.getJob).mockResolvedValue(
+      createJob({
+        id: "job-1",
+        employer: "Müller Büro",
+        title: "Straße Plattform",
+        pdfPath: "data/pdfs/job-1.pdf",
+        status: "ready",
+      }) as Job,
+    );
+    vi.mocked(api.getSettings).mockResolvedValue(
+      createAppSettings({
+        chatStyleLanguageMode: {
+          value: "manual",
+          default: "manual",
+          override: null,
+        },
+        chatStyleManualLanguage: {
+          value: "german",
+          default: "english",
+          override: null,
+        },
+      }),
+    );
+
+    renderJobPage("/job/job-1/documents");
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /download pdf/i }),
+    );
+
+    await waitFor(() =>
+      expect(privatePdf.downloadJobPdf).toHaveBeenCalledWith(
+        "job-1",
+        "Mueller_Buero-Strasse_Plattform-resume.pdf",
+      ),
+    );
   });
 });
 
@@ -511,10 +870,39 @@ describe("JobPage back navigation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^back$/i }));
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(screen.getByTestId("location-probe")).toHaveTextContent(
         "/jobs/ready?source=naukri",
-      ),
+      );
+    });
+  });
+
+  it("triggers celebrateOffer when an offer event is logged", async () => {
+    vi.mocked(api.getJob).mockResolvedValue(
+      createJob({ status: "in_progress" }) as Job,
     );
+    vi.mocked(api.transitionJobStage).mockResolvedValue({
+      id: "evt-offer",
+      applicationId: "job-1",
+      title: "Offer Received",
+      groupId: null,
+      fromStage: "applied",
+      toStage: "offer",
+      occurredAt: 1_700_000_000,
+      metadata: null,
+      outcome: null,
+    });
+
+    renderJobPage("/job/job-1");
+
+    const logButton = await screen.findByRole("button", { name: /log event/i });
+    fireEvent.click(logButton);
+
+    const submitButton = await screen.findByTestId("mock-log-submit");
+    fireEvent.click(submitButton);
+
+    await waitFor(() => {
+      expect(celebrateOffer).toHaveBeenCalled();
+    });
   });
 });

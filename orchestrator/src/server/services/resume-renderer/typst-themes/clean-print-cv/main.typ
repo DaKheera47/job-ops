@@ -1,5 +1,45 @@
 #import "@preview/clean-print-cv:0.1.0": *
 
+// clean-print-cv 0.1.0 wraps each experience entry in block(breakable: false),
+// so an entry taller than the space left on a page moves whole to the next page
+// and leaves the page under "Professional Experience" blank. Redefine the entry
+// as breakable, keeping the role, company and first bullet together so a header
+// is never stranded at the bottom of a page. Styling matches the package.
+#let experience-entry(exp) = {
+  let bullet(item) = block(inset: (left: 6pt, bottom: 1.5pt))[
+    #bullet-marker(text(size: small-size, fill: body-color)[#item])
+  ]
+  let highlights = exp.highlights
+  block(width: 100%, breakable: true, inset: (left: 2pt, bottom: 1pt))[
+    #block(width: 100%, breakable: false)[
+      #grid(
+        columns: (1fr, auto),
+        align: (left, right),
+        text(size: body-size, weight: "bold", fill: body-color)[#exp.role],
+        text(size: small-size, fill: muted)[#exp.period],
+      )
+      #grid(
+        columns: (1fr, auto),
+        align: (left, right),
+        text(size: small-size, fill: accent, weight: "semibold")[#exp.company],
+        text(size: small-size, fill: muted, style: "italic")[#exp.location],
+      )
+      #v(2pt)
+      #if highlights.len() > 0 { bullet(highlights.first()) }
+    ]
+    #for item in highlights.slice(calc.min(1, highlights.len())) { bullet(item) }
+  ]
+  v(3pt)
+}
+
+// The package's cv-experience calls its own experience-entry, so redefine it too.
+#let cv-experience(experience) = {
+  section-heading("Professional Experience")
+  for exp in experience {
+    experience-entry(exp)
+  }
+}
+
 #let source = json(__RESUME_DATA_PATH__)
 #set page(fill: __BACKGROUND_COLOR__)
 #set text(font: __BODY_FONT__, fill: __TEXT_COLOR__)
@@ -49,9 +89,8 @@
     .map(item => markup-text(item))
 }
 
-#let joined-bullets(entry) = {
-  bullets-of(entry)
-    .join(" • ")
+#let bullet-list(entry) = {
+  list(..bullets-of(entry))
 }
 
 #let bullet-trailing(entry) = {
@@ -216,18 +255,20 @@
     } else {
       link(text-of-item(entry, "url"))[#text-of-item(entry, "url")]
     },
-    description: joined-bullets(entry),
+    description: bullet-list(entry),
   )),
   education: list-of(source.at("education", default: ())).map(entry => (
     degree: text-of-item(entry, "subtitle"),
     institution: linked-entry-label(entry, text-of-item(entry, "title")),
     location: text-of-item(entry, "secondarySubtitle"),
     period: text-of-item(entry, "date"),
-    details: joined-bullets(entry),
+    details: bullet-list(entry),
   )),
 )
 
 #show: cv-page-setup
+// The package pins A4 inside cv-page-setup; a later set rule overrides only the paper.
+#set page(paper: __PAGE_PAPER__)
 
 #if picture-path != "" and picture-hidden == false {
   align(center)[#image(picture-path, width: picture-size * 1pt)]

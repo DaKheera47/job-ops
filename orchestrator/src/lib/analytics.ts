@@ -28,6 +28,7 @@ type OpenPanelTracker = {
 
 declare global {
   interface Window {
+    __JOBOPS_ANALYTICS_DISABLED__?: boolean;
     umami?: UmamiTracker;
     op?: OpenPanelTracker;
   }
@@ -35,6 +36,7 @@ declare global {
 
 export function trackEvent(event: string, data?: Record<string, unknown>) {
   if (typeof window === "undefined") return;
+  if (window.__JOBOPS_ANALYTICS_DISABLED__ === true) return;
   const payload = withAnalyticsMetadata(data as AnalyticsPayload | undefined, {
     analyticsUserId: getEventAnalyticsUserId(),
     appVersion: getAnalyticsAppVersion(),
@@ -51,6 +53,21 @@ export function trackEvent(event: string, data?: Record<string, unknown>) {
 }
 
 type ProductEventMap = {
+  jobs_search_composer_opened: {
+    mode: "automatic" | "manual";
+  };
+  jobs_search_composer_mode_changed: {
+    from_mode: "automatic" | "manual";
+    to_mode: "automatic" | "manual";
+  };
+  jobs_search_composer_details_opened: {
+    source: "manual" | "generated_plan";
+  };
+  jobs_search_composer_plan_generated: {
+    result: "success" | "error";
+    prompt_length_bucket: string;
+    source?: "ai" | "fallback";
+  };
   jobs_pipeline_run_started: {
     mode: string;
     source_count?: number;
@@ -64,6 +81,11 @@ type ProductEventMap = {
   };
   jobs_pipeline_run_cancel_requested: {
     was_running: boolean;
+  };
+  jobs_pipeline_source_cancelled: {
+    extractor_id: string;
+    was_solving: boolean;
+    remaining_checks: number;
   };
   jobs_pipeline_run_finished: {
     status: "completed" | "failed" | "cancelled";
@@ -96,6 +118,14 @@ type ProductEventMap = {
     status_lock: string;
     result_group: string;
     query_length_bucket: string;
+  };
+  jobs_sort_changed: {
+    sort_key: string;
+    sort_direction: "asc" | "desc";
+    previous_sort_key: string;
+    previous_sort_direction: "asc" | "desc";
+    tab: string;
+    filtered_count_bucket: string;
   };
   tracking_inbox_connect_started: {
     provider: string;
@@ -259,6 +289,126 @@ type ProductEventMap = {
     source_url: string;
     normalized_source_key: string;
     host: string;
+  };
+  onboarding_started: {
+    entry_state: "account_required" | "launch";
+    next_step: "account" | "profile" | "model" | "resume" | "none";
+    has_session: boolean;
+    demo_mode: boolean;
+  };
+  onboarding_step_viewed: {
+    step: "profile" | "model" | "resume";
+    step_index: number;
+    requirement_status:
+      | "ready"
+      | "needs_action"
+      | "invalid"
+      | "checking_unavailable"
+      | "missing";
+  };
+  onboarding_account_create_submitted: {
+    username_length_bucket: string;
+  };
+  onboarding_account_create_completed: {
+    result: "success" | "error";
+    error_category?: string;
+    credential_length_bucket: string;
+  };
+  onboarding_profile_save_submitted: {
+    has_country: boolean;
+    city_count: number;
+    workplace_type_count: number;
+    requires_visa_sponsorship: boolean;
+  };
+  onboarding_profile_save_completed: {
+    result: "success" | "error";
+    error_category?: string;
+    http_status_bucket?: string;
+  };
+  onboarding_model_verify_submitted: {
+    provider: string;
+    endpoint_mode: "default" | "custom" | "blank";
+    has_key_input: boolean;
+    has_model_input: boolean;
+  };
+  onboarding_model_verify_completed: {
+    result: "success" | "error";
+    provider: string;
+    http_status_bucket?: string;
+    error_category?: string;
+  };
+  onboarding_resume_mode_selected: {
+    mode: "upload" | "rxresume";
+    had_existing_resume: boolean;
+  };
+  onboarding_resume_upload_submitted: {
+    file_type: "pdf" | "docx" | "json" | "unknown";
+    file_size_bucket: string;
+    was_reimport: boolean;
+  };
+  onboarding_resume_upload_completed: {
+    result: "success" | "error";
+    file_type: "pdf" | "docx" | "json" | "unknown";
+    duration_bucket: string;
+    section_count_bucket?: string;
+    error_category?: string;
+  };
+  onboarding_rxresume_verify_submitted: {
+    self_hosted: boolean;
+    has_key_input: boolean;
+    endpoint_mode: "default" | "custom" | "blank";
+  };
+  onboarding_rxresume_verify_completed: {
+    result: "success" | "error";
+    self_hosted: boolean;
+    http_status_bucket?: string;
+    error_category?: string;
+  };
+  onboarding_rxresume_template_selected: {
+    had_previous_template: boolean;
+    selection_result: "selected" | "cleared";
+  };
+  onboarding_status_checked: {
+    complete: boolean;
+    next_step: "profile" | "model" | "resume" | "none";
+    profile_status:
+      | "ready"
+      | "needs_action"
+      | "invalid"
+      | "checking_unavailable"
+      | "missing";
+    model_status:
+      | "ready"
+      | "needs_action"
+      | "invalid"
+      | "checking_unavailable"
+      | "missing";
+    resume_status:
+      | "ready"
+      | "needs_action"
+      | "invalid"
+      | "checking_unavailable"
+      | "missing";
+  };
+  onboarding_resume_confirm_completed: {
+    result: "success" | "error";
+    source: "local" | "rxresume";
+    error_category?: string;
+    http_status_bucket?: string;
+  };
+  onboarding_resume_confirm_submitted: {
+    source: "local" | "rxresume";
+  };
+  onboarding_completed: {
+    duration_bucket: string;
+    completed_steps: number;
+  };
+  sso_login_completed: {
+    provider: string;
+    created: boolean;
+  };
+  sso_link_completed: {
+    provider: string;
   };
 };
 
@@ -502,6 +652,29 @@ export function bucketQueryLength(value: string | number): string {
   if (length <= 30) return "11_30";
   if (length <= 100) return "31_100";
   return "101_plus";
+}
+
+export function bucketDurationMs(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return "unknown";
+  if (value < 1_000) return "lt_1s";
+  if (value < 5_000) return "1_5s";
+  if (value < 15_000) return "5_15s";
+  if (value < 30_000) return "15_30s";
+  if (value < 60_000) return "30_60s";
+  if (value < 120_000) return "1_2m";
+  if (value < 300_000) return "2_5m";
+  if (value < 600_000) return "5_10m";
+  return "10m_plus";
+}
+
+export function bucketFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0";
+  if (bytes < 100_000) return "lt_100kb";
+  if (bytes < 500_000) return "100_500kb";
+  if (bytes < 1_000_000) return "500kb_1mb";
+  if (bytes < 5_000_000) return "1_5mb";
+  if (bytes < 10_000_000) return "5_10mb";
+  return "10mb_plus";
 }
 
 export function __resetAnalyticsTestState() {

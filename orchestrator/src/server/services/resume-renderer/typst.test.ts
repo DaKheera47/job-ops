@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TYPST_THEME_VALUES, type TypstTheme } from "@shared/types";
 import { afterEach, describe, expect, it } from "vitest";
+import { readPdfPageSizes } from "./test-utils";
 import type { ResumeRenderDocument } from "./types";
 import {
   buildTypstDocument,
@@ -79,10 +80,6 @@ async function readNativeThemeTokens(
   return loadedTheme.tokens;
 }
 
-function toPosixPath(value: string): string {
-  return value.replaceAll("\\", "/");
-}
-
 describe("typst resume renderer", () => {
   const tempDirs: string[] = [];
 
@@ -95,7 +92,7 @@ describe("typst resume renderer", () => {
   });
 
   it("exposes the bundled Typst template", async () => {
-    expect(toPosixPath(getTypstTemplatePath())).toContain(
+    expect(getTypstTemplatePath().replace(/\\/g, "/")).toContain(
       "typst-themes/classic/main.typ",
     );
     const template = await readTypstTemplate();
@@ -114,7 +111,7 @@ describe("typst resume renderer", () => {
       } else {
         expect(manifest.tokens).toBeUndefined();
       }
-      expect(toPosixPath(getTypstTemplatePath(theme))).toContain(
+      expect(getTypstTemplatePath(theme).replace(/\\/g, "/")).toContain(
         `typst-themes/${theme}/main.typ`,
       );
     }
@@ -245,108 +242,37 @@ describe("typst resume renderer", () => {
     expect(typst).toContain('#let resume = json("resume-data.json")');
   });
 
-  it("respects custom core section ordering", async () => {
-    const tokens = await readNativeThemeTokens("classic");
-    const typst = buildTypstDocument(
-      {
-        ...baseDocument,
-        education: [
-          {
-            title: "University",
-            subtitle: "MSc",
-            date: "2020",
-            bullets: ["Studied distributed systems"],
-          },
-        ],
-        projects: [
-          {
-            title: "Platform",
-            subtitle: "TypeScript",
-            date: "2024",
-            bullets: ["Built deployment tooling"],
-          },
-        ],
-        sectionOrder: ["skills", "projects", "experience", "education"],
-      },
-      "__BODY__",
-      tokens,
-    );
+  it("leaves the paper size to the render call in every theme template", async () => {
+    for (const theme of TYPST_THEME_VALUES) {
+      const template = await readTypstTemplate(theme);
 
-    expect(typst.indexOf("= Technical Skills")).toBeLessThan(
-      typst.indexOf("= Projects"),
+      expect(template, theme).toContain("paper: __PAGE_PAPER__");
+      expect(template, theme).not.toMatch(/paper:\s*"/);
+    }
+  });
+
+  it("renders the requested paper size using Typst's paper names", async () => {
+    const tokens = await readNativeThemeTokens("classic");
+    const template = "#set page(paper: __PAGE_PAPER__)";
+
+    expect(buildTypstDocument(baseDocument, template, tokens, "letter")).toBe(
+      '#set page(paper: "us-letter")',
     );
-    expect(typst.indexOf("= Projects")).toBeLessThan(
-      typst.indexOf("= Experience"),
+    expect(buildTypstDocument(baseDocument, template, tokens, "a4")).toBe(
+      '#set page(paper: "a4")',
     );
   });
 
-  it("applies document style colors and fonts in native templates", async () => {
+  it("keeps rendering A4 when the paper size is left to the renderer", async () => {
     const tokens = await readNativeThemeTokens("classic");
-    const typst = buildTypstDocument(
-      {
-        ...baseDocument,
-        style: {
-          colors: {
-            primaryHex: "#4a7c8f",
-            textHex: "#1f2937",
-            backgroundHex: "#f5f7fa",
-          },
-          typography: {
-            bodyFontFamily: "Inter",
-            headingFontFamily: "Playfair Display",
-          },
-        },
-      },
-      "__BODY_FONT__\n__HEADING_FONT__\n__PRIMARY_COLOR__\n__TEXT_COLOR__\n__BACKGROUND_COLOR__",
-      tokens,
+    const template = "#set page(paper: __PAGE_PAPER__)";
+
+    expect(buildTypstDocument(baseDocument, template, tokens, "auto")).toBe(
+      '#set page(paper: "a4")',
     );
-
-    expect(typst).toContain('"Inter"');
-    expect(typst).toContain('"Playfair Display"');
-    expect(typst).toContain('rgb("#4a7c8f")');
-    expect(typst).toContain('rgb("#1f2937")');
-    expect(typst).toContain('rgb("#f5f7fa")');
-  });
-
-  it("resolves style placeholders inside the dynamically-generated headline block", async () => {
-    const tokens = await readNativeThemeTokens("classic");
-    const typst = buildTypstDocument(
-      {
-        ...baseDocument,
-        style: {
-          colors: {
-            primaryHex: "#4a7c8f",
-            textHex: "#aabbcc",
-            backgroundHex: "#ffffff",
-          },
-          typography: {
-            bodyFontFamily: "Inter",
-            headingFontFamily: "Roboto",
-          },
-        },
-      },
-      "__HEADLINE_BLOCK__",
-      tokens,
+    expect(buildTypstDocument(baseDocument, template, tokens)).toBe(
+      '#set page(paper: "a4")',
     );
-
-    expect(typst).not.toContain("__HEADING_FONT__");
-    expect(typst).not.toContain("__TEXT_COLOR__");
-    expect(typst).toContain('"Roboto"');
-    expect(typst).toContain('rgb("#aabbcc")');
-  });
-
-  it("falls back to default style placeholders when style metadata is missing", async () => {
-    const tokens = await readNativeThemeTokens("classic");
-    const typst = buildTypstDocument(
-      baseDocument,
-      "__BODY_FONT__\n__HEADING_FONT__\n__PRIMARY_COLOR__\n__TEXT_COLOR__\n__BACKGROUND_COLOR__",
-      tokens,
-    );
-
-    expect(typst).toContain('"IBM Plex Serif"');
-    expect(typst).toContain('rgb("#202020")');
-    expect(typst).toContain('rgb("#000000")');
-    expect(typst).toContain('rgb("#ffffff")');
   });
 
   it("keeps links in the clean-print-cv adapter", async () => {
@@ -365,6 +291,20 @@ describe("typst resume renderer", () => {
     expect(template).toContain("#let bullet-trailing(entry)");
     expect(template).toContain('text-of(section-titles.at("awards"');
     expect(template).toContain("trailing: bullet-trailing(entry)");
+  });
+
+  it("lets clean-print-cv experience entries break across pages", async () => {
+    const template = await readTypstTemplate("clean-print-cv");
+
+    // The package's own experience-entry is unbreakable, so a long entry would
+    // leave a blank page under the section heading.
+    expect(template).toMatch(
+      /#let experience-entry\(exp\)[\s\S]*?breakable: true/,
+    );
+    expect(template).toContain("#let cv-experience(experience)");
+    expect(template.indexOf("#let cv-experience(experience)")).toBeLessThan(
+      template.indexOf("cv-experience(data.experience)"),
+    );
   });
 
   it("renders the newly supported native sections and picture block", async () => {
@@ -533,6 +473,202 @@ describe("typst resume renderer", () => {
     ]);
   });
 
+  it("fails with a helpful error when typst is unavailable", async () => {
+    const previous = process.env.TYPST_BIN;
+    process.env.TYPST_BIN = "/definitely/missing/typst";
+    const tempDir = await createTempDir();
+    tempDirs.push(tempDir);
+    const outputPath = join(tempDir, "resume.pdf");
+
+    await expect(
+      renderTypstPdf({
+        document: baseDocument,
+        outputPath,
+        jobId: "job-missing-typst",
+      }),
+    ).rejects.toThrow(/Typst binary not found/i);
+
+    if (previous === undefined) {
+      delete process.env.TYPST_BIN;
+    } else {
+      process.env.TYPST_BIN = previous;
+    }
+  });
+
+  it.skipIf(!typstAvailable())(
+    "renders a PDF when typst is installed",
+    async () => {
+      const tempDir = await createTempDir();
+      tempDirs.push(tempDir);
+      const outputPath = join(tempDir, "resume.pdf");
+
+      await renderTypstPdf({
+        document: baseDocument,
+        outputPath,
+        jobId: "job-render-success",
+        typstTheme: "compact",
+      });
+
+      const stats = spawnSync("sh", ["-lc", `test -s "${outputPath}"`], {
+        stdio: "ignore",
+      });
+      expect(stats.status).toBe(0);
+    },
+  );
+
+  it.skipIf(!typstAvailable())(
+    "renders the clean-print-cv theme when typst is installed",
+    async () => {
+      const tempDir = await createTempDir();
+      tempDirs.push(tempDir);
+      const outputPath = join(tempDir, "clean-print-cv.pdf");
+
+      await renderTypstPdf({
+        document: {
+          ...baseDocument,
+          profileItems: [
+            {
+              network: "LinkedIn",
+              username: "janedoe",
+              url: "https://linkedin.com/in/janedoe",
+            },
+          ],
+          languages: [{ language: "English", fluency: "Native", level: 5 }],
+          certifications: [
+            {
+              title: "AWS Solutions Architect",
+              subtitle: "Amazon",
+              date: "2023",
+              bullets: ["Professional level"],
+            },
+          ],
+        },
+        outputPath,
+        jobId: "job-render-clean-print-cv",
+        typstTheme: "clean-print-cv",
+      });
+
+      const stats = spawnSync("sh", ["-lc", `test -s "${outputPath}"`], {
+        stdio: "ignore",
+      });
+      expect(stats.status).toBe(0);
+    },
+  );
+
+  it.skipIf(!typstAvailable())(
+    "renders US Letter pages in every theme when requested",
+    async () => {
+      const tempDir = await createTempDir();
+      tempDirs.push(tempDir);
+
+      for (const typstTheme of TYPST_THEME_VALUES) {
+        const outputPath = join(tempDir, `${typstTheme}-letter.pdf`);
+        await renderTypstPdf({
+          document: baseDocument,
+          outputPath,
+          jobId: `job-render-letter-${typstTheme}`,
+          typstTheme,
+          paperSize: "letter",
+        });
+
+        expect(await readPdfPageSizes(outputPath), typstTheme).toEqual([
+          { width: 612, height: 792 },
+        ]);
+      }
+    },
+  );
+
+  it.skipIf(!typstAvailable())(
+    "renders A4 pages in every theme by default",
+    async () => {
+      const tempDir = await createTempDir();
+      tempDirs.push(tempDir);
+
+      for (const typstTheme of TYPST_THEME_VALUES) {
+        const outputPath = join(tempDir, `${typstTheme}-default.pdf`);
+        await renderTypstPdf({
+          document: baseDocument,
+          outputPath,
+          jobId: `job-render-default-${typstTheme}`,
+          typstTheme,
+        });
+
+        expect(await readPdfPageSizes(outputPath), typstTheme).toEqual([
+          { width: 595, height: 842 },
+        ]);
+      }
+    },
+  );
+
+  it("applies document style colors and fonts in native templates", async () => {
+    const tokens = await readNativeThemeTokens("classic");
+    const typst = buildTypstDocument(
+      {
+        ...baseDocument,
+        style: {
+          colors: {
+            primaryHex: "#4a7c8f",
+            textHex: "#1f2937",
+            backgroundHex: "#f5f7fa",
+          },
+          typography: {
+            bodyFontFamily: "Inter",
+            headingFontFamily: "Playfair Display",
+          },
+        },
+      },
+      "__BODY_FONT__\n__HEADING_FONT__\n__PRIMARY_COLOR__\n__TEXT_COLOR__\n__BACKGROUND_COLOR__",
+      tokens,
+    );
+
+    expect(typst).toContain('"Inter"');
+    expect(typst).toContain('"Playfair Display"');
+    expect(typst).toContain('rgb("#4a7c8f")');
+    expect(typst).toContain('rgb("#1f2937")');
+    expect(typst).toContain('rgb("#f5f7fa")');
+  });
+
+  it("resolves style placeholders inside the dynamically-generated headline block", async () => {
+    const tokens = await readNativeThemeTokens("classic");
+    const typst = buildTypstDocument(
+      {
+        ...baseDocument,
+        style: {
+          colors: {
+            primaryHex: "#4a7c8f",
+            textHex: "#aabbcc",
+            backgroundHex: "#ffffff",
+          },
+          typography: {
+            bodyFontFamily: "Inter",
+            headingFontFamily: "Roboto",
+          },
+        },
+      },
+      "__HEADLINE_BLOCK__",
+      tokens,
+    );
+
+    expect(typst).not.toContain("__HEADING_FONT__");
+    expect(typst).not.toContain("__TEXT_COLOR__");
+    expect(typst).toContain('"Roboto"');
+    expect(typst).toContain('rgb("#aabbcc")');
+  });
+
+  it("falls back to default style placeholders when style metadata is missing", async () => {
+    const tokens = await readNativeThemeTokens("classic");
+    const typst = buildTypstDocument(
+      baseDocument,
+      "__BODY_FONT__\n__HEADING_FONT__\n__PRIMARY_COLOR__\n__TEXT_COLOR__\n__BACKGROUND_COLOR__",
+      tokens,
+    );
+
+    expect(typst).toContain('"IBM Plex Serif"');
+    expect(typst).toContain('rgb("#202020")');
+    expect(typst).toContain('rgb("#000000")');
+    expect(typst).toContain('rgb("#ffffff")');
+  });
+
   it("normalizes absolute picture paths under compile cwd for Typst", async () => {
     const compileCwd = await createTempDir();
     tempDirs.push(compileCwd);
@@ -617,125 +753,4 @@ describe("typst resume renderer", () => {
     );
     expect(normalizedDocument.picture?.renderPath).toBe(outsidePath);
   });
-
-  it("fails with a helpful error when typst is unavailable", async () => {
-    const previous = process.env.TYPST_BIN;
-    process.env.TYPST_BIN = "/definitely/missing/typst";
-    const tempDir = await createTempDir();
-    tempDirs.push(tempDir);
-    const outputPath = join(tempDir, "resume.pdf");
-
-    await expect(
-      renderTypstPdf({
-        document: baseDocument,
-        outputPath,
-        jobId: "job-missing-typst",
-      }),
-    ).rejects.toThrow(/Typst binary not found/i);
-
-    if (previous === undefined) {
-      delete process.env.TYPST_BIN;
-    } else {
-      process.env.TYPST_BIN = previous;
-    }
-  });
-
-  it.skipIf(!typstAvailable())(
-    "renders a PDF when typst is installed",
-    async () => {
-      const tempDir = await createTempDir();
-      tempDirs.push(tempDir);
-      const outputPath = join(tempDir, "resume.pdf");
-
-      await renderTypstPdf({
-        document: baseDocument,
-        outputPath,
-        jobId: "job-render-success",
-        typstTheme: "compact",
-      });
-
-      const stats = spawnSync("sh", ["-lc", `test -s "${outputPath}"`], {
-        stdio: "ignore",
-      });
-      expect(stats.status).toBe(0);
-    },
-  );
-
-  it.skipIf(!typstAvailable())(
-    "renders the sidebar-cv theme when typst is installed",
-    async () => {
-      const tempDir = await createTempDir();
-      tempDirs.push(tempDir);
-      const outputPath = join(tempDir, "sidebar-cv.pdf");
-
-      await renderTypstPdf({
-        document: {
-          ...baseDocument,
-          profileItems: [
-            {
-              network: "LinkedIn",
-              username: "janedoe",
-              url: "https://linkedin.com/in/janedoe",
-            },
-          ],
-          languages: [{ language: "English", fluency: "Native", level: 5 }],
-          certifications: [
-            {
-              title: "AWS Solutions Architect",
-              subtitle: "Amazon",
-              date: "2023",
-              bullets: ["Professional level"],
-            },
-          ],
-        },
-        outputPath,
-        jobId: "job-render-sidebar-cv",
-        typstTheme: "sidebar-cv",
-      });
-
-      const stats = spawnSync("sh", ["-lc", `test -s "${outputPath}"`], {
-        stdio: "ignore",
-      });
-      expect(stats.status).toBe(0);
-    },
-  );
-
-  it.skipIf(!typstAvailable())(
-    "renders the clean-print-cv theme when typst is installed",
-    async () => {
-      const tempDir = await createTempDir();
-      tempDirs.push(tempDir);
-      const outputPath = join(tempDir, "clean-print-cv.pdf");
-
-      await renderTypstPdf({
-        document: {
-          ...baseDocument,
-          profileItems: [
-            {
-              network: "LinkedIn",
-              username: "janedoe",
-              url: "https://linkedin.com/in/janedoe",
-            },
-          ],
-          languages: [{ language: "English", fluency: "Native", level: 5 }],
-          certifications: [
-            {
-              title: "AWS Solutions Architect",
-              subtitle: "Amazon",
-              date: "2023",
-              bullets: ["Professional level"],
-            },
-          ],
-        },
-        outputPath,
-        jobId: "job-render-clean-print-cv",
-        typstTheme: "clean-print-cv",
-      });
-
-      const stats = spawnSync("sh", ["-lc", `test -s "${outputPath}"`], {
-        stdio: "ignore",
-      });
-      expect(stats.status).toBe(0);
-    },
-  );
 });

@@ -1,5 +1,5 @@
-import * as api from "@client/api";
 import type { SettingsLogEntry, SettingsLogStreamEvent } from "@client/api";
+import * as api from "@client/api";
 import { SettingsSectionFrame } from "@client/pages/settings/components/SettingsSectionFrame";
 import { AlertCircle, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import type React from "react";
@@ -85,11 +85,13 @@ export const LogSettingsSection: React.FC<LogSettingsSectionProps> = ({
   const [streamCycle, setStreamCycle] = useState(0);
   const endRef = useRef<HTMLDivElement | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: entries triggers scroll-to-bottom on new log lines.
   useEffect(() => {
     if (!followOutput) return;
     endRef.current?.scrollIntoView({ block: "end" });
   }, [entries, followOutput]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: streamCycle forces a reconnect when bumped.
   useEffect(() => {
     if (!autoUpdate) {
       setConnectionState("paused");
@@ -170,7 +172,10 @@ export const LogSettingsSection: React.FC<LogSettingsSectionProps> = ({
             />
             <span>Auto update</span>
           </label>
-          <label htmlFor="logs-follow-output" className="flex items-center gap-2">
+          <label
+            htmlFor="logs-follow-output"
+            className="flex items-center gap-2"
+          >
             <Switch
               id="logs-follow-output"
               checked={followOutput}

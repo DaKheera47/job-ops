@@ -14,17 +14,6 @@ export type OnboardingFormData = {
   rxresumeUrl: string;
   rxresumeApiKey: string;
   rxresumeBaseResumeId: string | null;
-  searchTerms: string[];
-  searchTermDraft: string;
 };
 
-export type StepId = "llm" | "baseresume" | "searchterms";
 export type ResumeSetupMode = "upload" | "rxresume";
-
-export type OnboardingStep = {
-  id: StepId;
-  label: string;
-  subtitle: string;
-  complete: boolean;
-  disabled: boolean;
-};

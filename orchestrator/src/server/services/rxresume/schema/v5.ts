@@ -32,6 +32,10 @@ export const urlSchema = z.object({
   label: z.string(),
 });
 
+export const itemUrlSchema = urlSchema.extend({
+  inlineLink: z.boolean().optional(),
+});
+
 export const pictureSchema = z.object({
   hidden: z.boolean(),
   url: z.string(),
@@ -87,7 +91,7 @@ export const awardItemSchema = baseItemSchema.extend({
   title: z.string().min(1),
   awarder: z.string(),
   date: z.string(),
-  website: urlSchema,
+  website: itemUrlSchema,
   description: z.string(),
 });
 
@@ -95,7 +99,7 @@ export const certificationItemSchema = baseItemSchema.extend({
   title: z.string().min(1),
   issuer: z.string(),
   date: z.string(),
-  website: urlSchema,
+  website: itemUrlSchema,
   description: z.string(),
 });
 
@@ -106,7 +110,7 @@ export const educationItemSchema = baseItemSchema.extend({
   grade: z.string(),
   location: z.string(),
   period: z.string(),
-  website: urlSchema,
+  website: itemUrlSchema,
   description: z.string(),
 });
 
@@ -124,7 +128,7 @@ export const experienceItemSchema = baseItemSchema.extend({
   position: z.string(),
   location: z.string(),
   period: z.string(),
-  website: urlSchema,
+  website: itemUrlSchema,
   description: z.string(),
   roles: z.array(roleItemSchema).catch([]),
 });
@@ -145,13 +149,13 @@ export const profileItemSchema = baseItemSchema.extend({
   icon: iconSchema,
   network: z.string().min(1),
   username: z.string(),
-  website: urlSchema,
+  website: itemUrlSchema,
 });
 
 export const projectItemSchema = baseItemSchema.extend({
   name: z.string().min(1),
   period: z.string(),
-  website: urlSchema,
+  website: itemUrlSchema,
   description: z.string(),
 });
 
@@ -159,14 +163,14 @@ export const publicationItemSchema = baseItemSchema.extend({
   title: z.string().min(1),
   publisher: z.string(),
   date: z.string(),
-  website: urlSchema,
+  website: itemUrlSchema,
   description: z.string(),
 });
 
 export const referenceItemSchema = baseItemSchema.extend({
   name: z.string().min(1),
   position: z.string(),
-  website: urlSchema,
+  website: itemUrlSchema,
   phone: z.string(),
   description: z.string(),
 });
@@ -183,7 +187,7 @@ export const volunteerItemSchema = baseItemSchema.extend({
   organization: z.string().min(1),
   location: z.string(),
   period: z.string(),
-  website: urlSchema,
+  website: itemUrlSchema,
   description: z.string(),
 });
 
@@ -353,6 +357,95 @@ export const cssSchema = z.object({
   value: z.string(),
 });
 
+const stylesheetSchema = z.object({
+  mode: z.enum(["legacy", "semantic"]),
+  source: z
+    .object({
+      languageVersion: z.number().int().positive(),
+      text: z.string(),
+    })
+    .strict(),
+});
+
+const styleIntentSchema = z
+  .object({
+    color: z.string().optional(),
+    backgroundColor: z.string().optional(),
+    borderColor: z.string().optional(),
+    textDecorationColor: z.string().optional(),
+    opacity: z.number().min(0).max(1).optional(),
+    fontSize: z.number().min(6).max(48).optional(),
+    fontWeight: fontWeightSchema.optional(),
+    fontStyle: z.enum(["normal", "italic"]).optional(),
+    lineHeight: z.number().min(0.5).max(4).optional(),
+    letterSpacing: z.number().min(-16).max(16).optional(),
+    textDecoration: z.enum(["none", "underline", "line-through"]).optional(),
+    textDecorationStyle: z.enum(["solid", "dashed", "dotted"]).optional(),
+    textAlign: z.enum(["left", "center", "right", "justify"]).optional(),
+    textTransform: z
+      .enum(["none", "uppercase", "lowercase", "capitalize"])
+      .optional(),
+    padding: z.number().min(-72).max(72).optional(),
+    paddingTop: z.number().min(-72).max(72).optional(),
+    paddingRight: z.number().min(-72).max(72).optional(),
+    paddingBottom: z.number().min(-72).max(72).optional(),
+    paddingLeft: z.number().min(-72).max(72).optional(),
+    marginTop: z.number().min(-72).max(72).optional(),
+    marginRight: z.number().min(-72).max(72).optional(),
+    marginBottom: z.number().min(-72).max(72).optional(),
+    marginLeft: z.number().min(-72).max(72).optional(),
+    rowGap: z.number().min(-72).max(72).optional(),
+    columnGap: z.number().min(-72).max(72).optional(),
+    borderStyle: z.enum(["solid", "dashed", "dotted"]).optional(),
+    borderWidth: z.number().min(0).optional(),
+    borderRadius: z.number().min(0).optional(),
+  })
+  .strict();
+
+const styleSlotSchema = z.enum([
+  "section",
+  "heading",
+  "item",
+  "text",
+  "secondaryText",
+  "link",
+  "icon",
+  "level",
+  "richParagraph",
+  "richList",
+  "richListItemRow",
+  "richListItemContent",
+  "richLink",
+  "richBold",
+  "richMark",
+]);
+
+const styleRuleSchema = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().catch(""),
+    enabled: z.boolean().catch(true),
+    target: z.discriminatedUnion("scope", [
+      z.object({ scope: z.literal("global") }).strict(),
+      z
+        .object({
+          scope: z.literal("sectionType"),
+          sectionType: sectionTypeSchema,
+        })
+        .strict(),
+      z
+        .object({ scope: z.literal("sectionId"), sectionId: z.string().min(1) })
+        .strict(),
+    ]),
+    slots: z
+      .record(styleSlotSchema, styleIntentSchema)
+      .refine(
+        (slots) => Object.values(slots).some(Boolean),
+        "At least one style slot must be configured.",
+      ),
+  })
+  .strict();
+
 const defaultCss = { enabled: false, value: "" };
 
 export const pageSchema = z.object({
@@ -398,13 +491,75 @@ export const metadataSchema = z.object({
   template: templateSchema.catch("onyx"),
   layout: layoutSchema,
   css: cssSchema.catch(defaultCss),
+  stylesheet: stylesheetSchema.optional(),
+  styleRules: z.array(styleRuleSchema).optional(),
   page: pageSchema,
   design: designSchema,
   typography: typographySchema,
   notes: z.string(),
 });
 
-export const v5ResumeDataSchema = z.object({
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function migrateLegacyInlineLinkOptions(input: unknown): unknown {
+  const source = asRecord(input);
+  if (!source) return input;
+
+  let changed = false;
+  const migrateSection = (value: unknown): unknown => {
+    const section = asRecord(value);
+    if (!section || !Array.isArray(section.items)) return value;
+
+    let sectionChanged = false;
+    const items = section.items.map((item) => {
+      const itemRecord = asRecord(item);
+      const website = asRecord(itemRecord?.website);
+      const options = asRecord(itemRecord?.options);
+      if (
+        !itemRecord ||
+        !website ||
+        typeof website.inlineLink === "boolean" ||
+        typeof options?.showLinkInTitle !== "boolean"
+      ) {
+        return item;
+      }
+
+      changed = true;
+      sectionChanged = true;
+      return {
+        ...itemRecord,
+        website: {
+          ...website,
+          inlineLink: options.showLinkInTitle,
+        },
+      };
+    });
+
+    return sectionChanged ? { ...section, items } : value;
+  };
+
+  const sections = asRecord(source.sections);
+  const nextSections = sections
+    ? Object.fromEntries(
+        Object.entries(sections).map(([key, section]) => [
+          key,
+          migrateSection(section),
+        ]),
+      )
+    : source.sections;
+  const customSections = Array.isArray(source.customSections)
+    ? source.customSections.map(migrateSection)
+    : source.customSections;
+
+  return changed
+    ? { ...source, sections: nextSections, customSections }
+    : input;
+}
+
+const v5ResumeDataObjectSchema = z.object({
   picture: pictureSchema,
   basics: basicsSchema,
   summary: summarySchema,
@@ -412,6 +567,11 @@ export const v5ResumeDataSchema = z.object({
   customSections: customSectionsSchema,
   metadata: metadataSchema,
 });
+
+export const v5ResumeDataSchema = z.preprocess(
+  migrateLegacyInlineLinkOptions,
+  v5ResumeDataObjectSchema,
+);
 
 export type V5ResumeData = z.infer<typeof v5ResumeDataSchema>;
 

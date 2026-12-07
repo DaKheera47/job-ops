@@ -1,12 +1,33 @@
 import type { BrowserContext } from "playwright";
 import { isChallengePage } from "./challenge.js";
-import { saveCookies } from "./cookies.js";
+import { readCookieJar, saveCookies } from "./cookies.js";
 import { createLaunchOptions } from "./launch.js";
 
 export type SolverResult =
-  | { status: "solved" }
+  | { status: "solved"; cookiesSaved: number }
   | { status: "timeout" }
+  | { status: "cancelled" }
   | { status: "error"; message: string };
+
+function noReusableCookiesError(): SolverResult {
+  return {
+    status: "error",
+    message:
+      "Challenge appeared solved, but no reusable Cloudflare clearance cookie was saved.",
+  };
+}
+
+async function saveReusableCookies(
+  context: BrowserContext,
+  extractorId: string,
+  storageDir: string,
+): Promise<number | null> {
+  const cookiesSaved = await saveCookies(context, extractorId, storageDir);
+  if (cookiesSaved === 0) return null;
+
+  const jar = await readCookieJar(extractorId, storageDir);
+  return jar.hasClearanceCookie ? cookiesSaved : null;
+}
 
 const SOLVED_PAGE = `data:text/html,${encodeURIComponent(`<!DOCTYPE html>
 <html><head><style>
@@ -32,12 +53,14 @@ const SOLVED_PAGE = `data:text/html,${encodeURIComponent(`<!DOCTYPE html>
  * @param extractorId - Used to namespace the saved cookies
  * @param storageDir - Where to save cookies (e.g. "./storage")
  * @param timeoutMs - Max time to wait for the human (default 5 minutes)
+ * @param signal - Aborts an in-flight solve (cancel-challenge-source)
  */
 export async function solveChallenge(
   url: string,
   extractorId: string,
   storageDir: string,
   timeoutMs = 5 * 60 * 1000,
+  signal?: AbortSignal,
 ): Promise<SolverResult> {
   let context: BrowserContext | undefined;
   let browser:
@@ -45,6 +68,7 @@ export async function solveChallenge(
     | undefined;
 
   try {
+    if (signal?.aborted) return { status: "cancelled" };
     const { firefox } = await import("playwright");
     // Always headed — the whole point is a human needs to see the challenge
     // and click through it. The solved cf_clearance cookie is tied to this
@@ -59,13 +83,19 @@ export async function solveChallenge(
       waitUntil: "domcontentloaded",
       timeout: 30_000,
     });
+    if (signal?.aborted) return { status: "cancelled" };
 
-    // If there's no challenge, we're done — save cookies anyway since the
-    // browser session established a valid cf_clearance
+    // A clear page without a reusable cookie cannot fix a challenged HTTP
+    // extractor. Do not report success and retry with the old cookie jar.
     if (!(await isChallengePage(page))) {
-      await saveCookies(context, extractorId, storageDir);
+      const cookiesSaved = await saveReusableCookies(
+        context,
+        extractorId,
+        storageDir,
+      );
+      if (cookiesSaved === null) return noReusableCookiesError();
       await showSolvedPage(page);
-      return { status: "solved" };
+      return { status: "solved", cookiesSaved };
     }
 
     // Poll until the challenge is resolved or timeout
@@ -74,16 +104,23 @@ export async function solveChallenge(
 
     while (Date.now() - start < timeoutMs) {
       await page.waitForTimeout(pollInterval);
+      if (signal?.aborted) return { status: "cancelled" };
 
       if (!(await isChallengePage(page))) {
-        await saveCookies(context, extractorId, storageDir);
+        const cookiesSaved = await saveReusableCookies(
+          context,
+          extractorId,
+          storageDir,
+        );
+        if (cookiesSaved === null) return noReusableCookiesError();
         await showSolvedPage(page);
-        return { status: "solved" };
+        return { status: "solved", cookiesSaved };
       }
     }
 
     return { status: "timeout" };
   } catch (error) {
+    if (signal?.aborted) return { status: "cancelled" };
     return {
       status: "error",
       message: error instanceof Error ? error.message : String(error),

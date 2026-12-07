@@ -32,6 +32,7 @@ const renderHeader = (
     pipelineSources: ["gradcracker"],
     onOpenAutomaticRun: vi.fn(),
     onCancelPipeline: vi.fn(),
+    onOpenManualImport: vi.fn(),
     ...overrides,
   };
 
@@ -46,17 +47,38 @@ const renderHeader = (
 };
 
 describe("OrchestratorHeader", () => {
-  it("opens automatic run from the navbar button", () => {
+  it("opens search setup from Find jobs", () => {
     const { props } = renderHeader();
-    fireEvent.click(screen.getByRole("button", { name: /run pipeline/i }));
+    fireEvent.click(screen.getByRole("button", { name: /find jobs/i }));
     expect(props.onOpenAutomaticRun).toHaveBeenCalled();
   });
 
-  it("does not render manual import button", () => {
-    renderHeader();
+  it("uses the navbar button as the search composer close toggle", () => {
+    const { props } = renderHeader({ isSearchComposerOpen: true });
+    const button = screen.getByRole("button", { name: /close search/i });
+
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button);
+
+    expect(props.onOpenAutomaticRun).toHaveBeenCalled();
+  });
+
+  it("opens import directly from Add a job", () => {
+    const { props } = renderHeader();
+
+    fireEvent.click(screen.getByRole("button", { name: /add a job/i }));
+
+    expect(props.onOpenManualImport).toHaveBeenCalled();
+  });
+
+  it("hides the run action while keeping manual import reachable", () => {
+    renderHeader({ hideRunAction: true });
     expect(
-      screen.queryByRole("button", { name: /manual import/i }),
+      screen.queryByRole("button", { name: /find jobs/i }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /add a job/i }),
+    ).toBeInTheDocument();
   });
 
   it("renders cancel button while running and triggers cancel", () => {

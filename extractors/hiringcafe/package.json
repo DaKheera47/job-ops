@@ -5,6 +5,7 @@
   "description": "Hiring Cafe extractor backed by server-rendered search pages",
   "main": "src/main.ts",
   "dependencies": {
+    "browser-utils": "^0.0.1",
     "job-ops-shared": "^1.0.0",
     "tsx": "^4.4.0"
   },

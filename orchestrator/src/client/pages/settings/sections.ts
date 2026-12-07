@@ -5,6 +5,7 @@ import {
 import type { UpdateSettingsInput } from "@shared/settings-schema.js";
 
 export type SettingsSectionId =
+  | "billing"
   | "model"
   | "chat"
   | "prompt-templates"
@@ -22,6 +23,7 @@ export type SettingsSectionId =
   | "danger-zone";
 
 export type SettingsGroupId =
+  | "account"
   | "ai"
   | "scoring"
   | "integrations"
@@ -43,6 +45,18 @@ export type SettingsNavGroup = {
 
 export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
   {
+    id: "account",
+    label: "Account",
+    items: [
+      {
+        id: "billing",
+        label: "Plan & Billing",
+        description: "Your hosted plan, included AI, and Stripe subscription.",
+        searchTerms: ["plan", "billing", "subscription", "stripe", "pro"],
+      },
+    ],
+  },
+  {
     id: "ai",
     label: "AI",
     items: [
@@ -57,7 +71,10 @@ export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
           "glm",
           "gemini",
           "gemini_cli",
+          "claude",
+          "claude_cli",
           "ollama",
+          "litellm",
           "codex",
         ],
       },
@@ -145,7 +162,19 @@ export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
         id: "environment",
         label: "Workspace Access",
         description: "Service credentials and authentication protection.",
-        searchTerms: ["security", "auth", "adzuna", "ukvisajobs"],
+        searchTerms: [
+          "security",
+          "auth",
+          "adzuna",
+          "ukvisajobs",
+          "sso",
+          "single sign-on",
+          "oidc",
+          "google",
+          "github",
+          "connected accounts",
+          "password",
+        ],
       },
     ],
   },
@@ -208,6 +237,7 @@ export const SECTION_FIELD_MAP: Record<
   SettingsSectionId,
   Array<keyof UpdateSettingsInput>
 > = {
+  billing: [],
   model: [
     "llmProvider",
     "llmBaseUrl",
@@ -243,7 +273,6 @@ export const SECTION_FIELD_MAP: Record<
     "missingSalaryPenalty",
     "autoSkipScoreThreshold",
     "blockedCompanyKeywords",
-    "scoringInstructions",
   ],
   "reactive-resume": [
     "pdfRenderer",
@@ -271,7 +300,11 @@ export const SECTION_FIELD_MAP: Record<
     "adzunaAppId",
     "adzunaAppKey",
   ],
-  display: ["showSponsorInfo", "renderMarkdownInJobDescriptions"],
+  display: [
+    "showSponsorInfo",
+    "renderMarkdownInJobDescriptions",
+    "autoTailorOnManualImport",
+  ],
   "typst-style": [
     "typstBodyFont",
     "typstHeadingFont",

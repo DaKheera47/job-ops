@@ -22,6 +22,7 @@ import {
 } from "@shared/job-document-classification.js";
 import { settingsRegistry } from "@shared/settings-registry";
 import type { Job, JobDocument, ResumeProfile } from "@shared/types";
+import { stripHtmlTags } from "@shared/utils/string";
 import * as jobDocumentsRepo from "../repositories/job-documents";
 import * as jobsRepo from "../repositories/jobs";
 import * as settingsRepo from "../repositories/settings";
@@ -35,6 +36,7 @@ import {
   getEffectivePromptTemplate,
   renderPromptTemplate,
 } from "./prompt-templates";
+import { filterProfileProjectsForAi } from "./resumeProjects";
 import {
   getWritingStyle,
   stripLanguageDirectivesFromConstraints,
@@ -111,11 +113,14 @@ function buildJobSnapshot(job: Job): string {
       tailoredSummary: truncate(job.tailoredSummary, 1200),
       tailoredHeadline: truncate(job.tailoredHeadline, 300),
       tailoredSkills: truncate(job.tailoredSkills, 1200),
-      jobDescription: truncate(job.jobDescription, MAX_JOB_DESCRIPTION),
+      jobDescription: truncate(
+        stripHtmlTags(job.jobDescription ?? ""),
+        MAX_JOB_DESCRIPTION,
+      ),
     },
   };
 
-  return JSON.stringify(snapshot, null, 2);
+  return JSON.stringify(snapshot);
 }
 
 function buildProfileSnapshot(profile: ResumeProfile): string {
@@ -337,10 +342,12 @@ async function buildSelectedDocumentsSnapshot(
 async function buildSystemPrompt(
   style: WritingStyle,
   profile: ResumeProfile,
+  jobDescription?: string | null,
 ): Promise<string> {
   const resolvedLanguage = resolveWritingOutputLanguage({
     style,
     profile,
+    jobDescription,
   });
   const outputLanguage = getWritingLanguageLabel(resolvedLanguage.language);
   const effectiveConstraints = stripLanguageDirectivesFromConstraints(
@@ -386,7 +393,7 @@ export async function buildJobChatPromptContext(
 
   let profile: ResumeProfile = {};
   try {
-    profile = await getProfile();
+    profile = await filterProfileProjectsForAi(await getProfile());
   } catch (error) {
     logger.warn("Failed to load profile for job chat context", {
       jobId,
@@ -402,7 +409,7 @@ export async function buildJobChatPromptContext(
     selectedEmailsSnapshot,
     selectedDocumentsSnapshot,
   ] = await Promise.all([
-    buildSystemPrompt(style, profile),
+    buildSystemPrompt(style, profile, job.jobDescription),
     isStopSlopEnabled(),
     buildSelectedNotesSnapshot(jobId, selectedNoteIds),
     buildSelectedEmailsSnapshot(jobId, selectedEmailIds),

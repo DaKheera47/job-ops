@@ -1,4 +1,4 @@
-import type { PdfRenderer, TypstTheme } from "@shared/types";
+import type { PdfPaperSize, PdfRenderer, TypstTheme } from "@shared/types";
 import { buildResumeRenderDocument } from "./document";
 import { renderLatexPdf } from "./latex";
 import type {
@@ -30,6 +30,7 @@ export async function renderResumePdf(args: {
   renderer?: LocalPdfRenderer;
   typstTheme?: TypstTheme;
   typstStyleOverrides?: LatexResumeStyleOverrides;
+  paperSize?: PdfPaperSize;
 }): Promise<void> {
   const document = buildResumeRenderDocument(args.resumeJson, {
     language: args.language,
@@ -41,6 +42,7 @@ export async function renderResumePdf(args: {
       jobId: args.jobId,
       typstTheme: args.typstTheme,
       typstStyleOverrides: args.typstStyleOverrides,
+      paperSize: args.paperSize,
     });
     return;
   }
@@ -49,5 +51,6 @@ export async function renderResumePdf(args: {
     document,
     outputPath: args.outputPath,
     jobId: args.jobId,
+    paperSize: args.paperSize,
   });
 }

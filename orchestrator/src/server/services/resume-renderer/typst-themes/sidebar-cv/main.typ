@@ -262,7 +262,7 @@
 // ---------------------------------------------------------------------------
 
 #set page(
-  paper: "a4",
+  paper: __PAGE_PAPER__,
   // Left margin reserves space for the sidebar column; right margin gives breathing room.
   margin: (top: 0pt, bottom: 0pt, left: sidebar-col-width, right: 1.5cm),
   fill: __BACKGROUND_COLOR__,

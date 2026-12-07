@@ -120,7 +120,7 @@ describe("buildJobChatPromptContext", () => {
       id: "job-ctx-1",
       title: "Software Engineer",
       employer: "JP Morgan",
-      jobDescription: "A".repeat(5000),
+      jobDescription: `<p>${"A".repeat(5000)}</p>`,
     });
 
     vi.mocked(getJobById).mockResolvedValue(job);
@@ -188,10 +188,46 @@ describe("buildJobChatPromptContext", () => {
     expect(context.systemPrompt).toContain(
       "Avoid these terms: synergy, leverage",
     );
-    expect(context.jobSnapshot).toContain('"id": "job-ctx-1"');
+    expect(context.jobSnapshot).toContain('"id":"job-ctx-1"');
+    expect(context.jobSnapshot).not.toContain("<p>");
+    expect(context.jobSnapshot).not.toContain("\n");
     expect(context.jobSnapshot.length).toBeLessThan(6000);
     expect(context.profileSnapshot).toContain("Name: Test User");
     expect(context.profileSnapshot).toContain("Skills:");
+  });
+
+  it("omits globally excluded projects from Ghostwriter context", async () => {
+    const job = createJob({ id: "job-project-policy" });
+    vi.mocked(getJobById).mockResolvedValue(job);
+    vi.mocked(getSetting).mockImplementation(async (key) =>
+      key === "resumeProjects"
+        ? JSON.stringify({
+            maxProjects: 1,
+            lockedProjectIds: ["included"],
+            aiSelectableProjectIds: [],
+          })
+        : null,
+    );
+    vi.mocked(getProfile).mockResolvedValue({
+      sections: {
+        projects: {
+          items: ["included", "excluded"].map((id) => ({
+            id,
+            name: `${id} project`,
+            description: id,
+            summary: id,
+            date: "2026",
+            visible: false,
+          })),
+        },
+      },
+    });
+
+    const context = await buildJobChatPromptContext(job.id);
+
+    expect(context.profileSnapshot).toContain("included project");
+    expect(context.profileSnapshot).not.toContain("excluded project");
+    expect(context.systemPrompt).not.toContain("excluded project");
   });
 
   it("falls back to empty profile snapshot when profile loading fails", async () => {
@@ -237,6 +273,37 @@ describe("buildJobChatPromptContext", () => {
 
     expect(context.systemPrompt).toContain(
       "When the user does not request a language, default to writing user-visible resume or application content in French.",
+    );
+  });
+
+  it("matches Ghostwriter language to detected job description language when configured", async () => {
+    const job = createJob({
+      id: "job-ctx-jd-language",
+      jobDescription:
+        "Wir suchen Erfahrung mit Entwicklung und Verantwortung für APIs.",
+    });
+    vi.mocked(getJobById).mockResolvedValue(job);
+    vi.mocked(getWritingStyle).mockResolvedValue({
+      tone: "professional",
+      formality: "medium",
+      constraints: "",
+      doNotUse: "",
+      languageMode: "match-job-description",
+      manualLanguage: "english",
+      summaryMaxWords: null,
+      maxKeywordsPerSkill: null,
+    });
+    vi.mocked(getProfile).mockResolvedValue({
+      basics: {
+        name: "Claire",
+        summary: "I build reliable data platforms and work with product teams.",
+      },
+    });
+
+    const context = await buildJobChatPromptContext(job.id);
+
+    expect(context.systemPrompt).toContain(
+      "When the user does not request a language, default to writing user-visible resume or application content in German.",
     );
   });
 

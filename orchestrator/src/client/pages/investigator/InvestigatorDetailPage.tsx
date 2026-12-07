@@ -46,9 +46,11 @@ import { StartRunDialog } from "./detail/StartRunDialog";
 
 type ActiveTab = "summary" | "sources" | "people" | "salary" | "timeline";
 const SourceReviewPanel = lazy(() =>
-  import("@client/components/investigator/SourceReviewPanel").then((module) => ({
-    default: module.SourceReviewPanel,
-  })),
+  import("@client/components/investigator/SourceReviewPanel").then(
+    (module) => ({
+      default: module.SourceReviewPanel,
+    }),
+  ),
 );
 const TimelinePanel = lazy(() =>
   import("@client/components/investigator/TimelinePanel").then((module) => ({

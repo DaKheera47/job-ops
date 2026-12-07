@@ -10,18 +10,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsPage } from "./index";
 
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
-let logStreamHandlers:
-  | {
-      onOpen?: () => void;
-      onMessage: (payload: any) => void;
-      onError?: () => void;
-    }
-  | null = null;
+let logStreamHandlers: {
+  onOpen?: () => void;
+  onMessage: (payload: any) => void;
+  onError?: () => void;
+} | null = null;
 
 const render = (ui: Parameters<typeof renderWithQueryClient>[0]) =>
   renderWithQueryClient(ui);
 
 vi.mock("../../api", () => ({
+  getBillingStatus: vi.fn(),
+  createBillingCheckout: vi.fn(),
+  createBillingPortal: vi.fn(),
+  getAppStatus: vi.fn(),
   getSettings: vi.fn(),
   getLlmModels: vi.fn().mockResolvedValue([]),
   getCodexAuthStatus: vi.fn().mockResolvedValue({
@@ -80,6 +82,11 @@ vi.mock("../../api", () => ({
   createWorkspaceUser: vi.fn(),
   setWorkspaceUserDisabled: vi.fn(),
   resetWorkspaceUserPassword: vi.fn(),
+  changeOwnPassword: vi.fn(),
+  getSsoProviders: vi.fn().mockResolvedValue([]),
+  listSsoIdentities: vi.fn().mockResolvedValue([]),
+  startSsoLink: vi.fn(),
+  unlinkSsoIdentity: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
@@ -108,6 +115,28 @@ const baseSettings = createAppSettings({
     },
   ],
 });
+
+const localAppStatus = {
+  appMode: "local" as const,
+  capabilities: {
+    hostedSignups: false,
+    platformLlm: false,
+    quotas: false,
+    userEditableLlmSettings: true,
+  },
+  hostedTenantConfigured: false,
+};
+
+const hostedPlatformLlmStatus = {
+  appMode: "hosted" as const,
+  capabilities: {
+    hostedSignups: true,
+    platformLlm: true,
+    quotas: true,
+    userEditableLlmSettings: false,
+  },
+  hostedTenantConfigured: true,
+};
 
 const renderPage = () => {
   return render(
@@ -196,6 +225,28 @@ describe("SettingsPage", () => {
       value: vi.fn(),
     });
     _resetTracerReadinessCache();
+    vi.mocked(api.getAppStatus).mockResolvedValue(localAppStatus);
+    vi.mocked(api.getBillingStatus).mockResolvedValue({
+      plan: "free",
+      platformAiIncluded: false,
+      userEditableLlmSettings: true,
+      hostedLimits: {
+        job_search: 100,
+        pipeline_run: 25,
+        tailoring: 250,
+        ghostwriter: 250,
+        pdf_export: 250,
+      },
+      subscription: null,
+      priceGbpMonthly: 30,
+      usage: {
+        tenantId: "tenant_default",
+        userId: "user-1",
+        period: "2026-09",
+        quotasEnabled: true,
+        actions: [],
+      },
+    });
     vi.mocked(api.getTracerReadiness).mockResolvedValue({
       status: "ready",
       isPubliclyAvailable: true,
@@ -211,6 +262,33 @@ describe("SettingsPage", () => {
       message: "Missing credentials",
       status: 400,
     });
+  });
+
+  it("does not show or request billing in local mode", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
+    renderPage();
+
+    await screen.findByRole("heading", { name: "Models" });
+    expect(screen.queryByRole("button", { name: /plan.*billing/i })).toBeNull();
+    expect(api.getBillingStatus).not.toHaveBeenCalled();
+  });
+
+  it("does not request system backups for non-admin users", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
+    renderPage();
+
+    await waitFor(() => expect(api.getCurrentAuthUser).toHaveBeenCalled());
+    expect(api.getBackups).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("hides installation-wide database clearing from non-admin users", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
+    renderPage();
+
+    await openDangerZoneSection();
+    await waitFor(() => expect(api.getCurrentAuthUser).toHaveBeenCalled());
+    expect(screen.queryByText("Clear Entire Database")).not.toBeInTheDocument();
   });
 
   afterAll(() => {
@@ -437,8 +515,13 @@ describe("SettingsPage", () => {
     await openModelSection();
 
     expect(
-      await screen.findByText("Codex login completed."),
+      await screen.findByText(
+        "Codex is not authenticated in this container. Run `codex login` and try again.",
+      ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Codex login completed."),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/ABCD-EFGH/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /check status/i }),
@@ -462,9 +545,7 @@ describe("SettingsPage", () => {
 
     // Should see error message
     expect(
-      await screen.findByText(
-        /String must contain at most 200 character\(s\)/i,
-      ),
+      await screen.findByText(/(?:at most 200|<=200)/i),
     ).toBeInTheDocument();
 
     // Save button should be disabled due to validation error (isValid will be false)
@@ -722,6 +803,47 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(saveButton).toBeDisabled());
   });
 
+  it("hides model settings and defaults to writing style for hosted platform LLM", async () => {
+    vi.mocked(api.getAppStatus).mockResolvedValue(hostedPlatformLlmStatus);
+    vi.mocked(api.getBillingStatus).mockResolvedValue({
+      plan: "pro",
+      platformAiIncluded: true,
+      userEditableLlmSettings: false,
+      hostedLimits: {
+        job_search: 500,
+        pipeline_run: 100,
+        tailoring: 1000,
+        ghostwriter: 1000,
+        pdf_export: 1000,
+      },
+      subscription: {
+        status: "active",
+        currentPeriodEnd: 1_800_000_000,
+        cancelAtPeriodEnd: false,
+      },
+      priceGbpMonthly: 30,
+      usage: {
+        tenantId: "tenant_default",
+        userId: "user-1",
+        period: "2026-09",
+        quotasEnabled: true,
+        actions: [],
+      },
+    });
+    vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
+
+    render(
+      <MemoryRouter initialEntries={["/settings#model"]}>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
+
+    await openNavGroup(/^ai$/i);
+
+    expect(screen.queryByRole("button", { name: /models/i })).toBeNull();
+    expect(await screen.findByText("Current plan")).toBeInTheDocument();
+  });
+
   it("does not mark Reactive Resume settings dirty when project catalog hydration finishes", async () => {
     vi.mocked(api.validateRxresume).mockResolvedValue({
       valid: true,
@@ -914,6 +1036,36 @@ describe("SettingsPage", () => {
     );
   });
 
+  it("saves the PDF paper size from the Reactive Resume section", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
+    vi.mocked(api.updateSettings).mockResolvedValue(
+      createAppSettings({
+        pdfPaperSize: { value: "letter", default: "auto", override: "letter" },
+      }),
+    );
+
+    renderPage();
+    await openReactiveResumeSection();
+
+    const paperSizeSelect = screen.getByRole("combobox", {
+      name: /paper size/i,
+    });
+    await waitFor(() => expect(paperSizeSelect).toBeEnabled());
+    expect(paperSizeSelect).toHaveTextContent("Renderer default");
+
+    fireEvent.click(paperSizeSelect);
+    fireEvent.click(await screen.findByText("US Letter"));
+
+    const saveButton = getSaveButton();
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    fireEvent.click(saveButton);
+
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalled());
+    expect(api.updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ pdfPaperSize: "letter" }),
+    );
+  });
+
   it("blocks save and renders an inline alert when the v5 API key is invalid", async () => {
     vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
 
@@ -1092,6 +1244,41 @@ describe("SettingsPage", () => {
     );
   });
 
+  it("saves the match job description language mode through the settings page", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
+    vi.mocked(api.updateSettings).mockResolvedValue(
+      createAppSettings({
+        chatStyleLanguageMode: {
+          value: "match-job-description",
+          default: "manual",
+          override: "match-job-description",
+        },
+      }),
+    );
+
+    renderPage();
+    await openWritingStyleSection();
+
+    fireEvent.click(screen.getByRole("combobox", { name: /output language/i }));
+    fireEvent.click(await screen.findByText("Match job description"));
+
+    expect(
+      screen.queryByRole("combobox", { name: /specific language/i }),
+    ).not.toBeInTheDocument();
+
+    const saveButton = getSaveButton();
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    fireEvent.click(saveButton);
+
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalled());
+    expect(api.updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatStyleLanguageMode: "match-job-description",
+        chatStyleManualLanguage: null,
+      }),
+    );
+  });
+
   it("saves the Ghostwriter Stop Slop toggle through the settings page", async () => {
     vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
     vi.mocked(api.updateSettings).mockResolvedValue(
@@ -1133,6 +1320,21 @@ describe("SettingsPage", () => {
     await openEnvironmentSection();
     expect(screen.queryByLabelText(/enable authentication/i)).toBeNull();
     expect(screen.queryByPlaceholderText("username")).toBeNull();
+  });
+
+  it("finds workspace access by searching for single sign-on", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
+    renderPage();
+
+    const search = await screen.findByLabelText(/search settings/i);
+    fireEvent.change(search, { target: { value: "single sign-on" } });
+
+    expect(
+      await screen.findAllByRole("button", { name: /workspace access/i }),
+    ).not.toHaveLength(0);
+    expect(
+      screen.queryAllByRole("button", { name: /display preferences/i }),
+    ).toHaveLength(0);
   });
 
   it("saves blocked company keywords from scoring settings", async () => {
@@ -1229,42 +1431,16 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("saves scoring instructions from scoring settings", async () => {
+  it("does not expose global scoring instructions in scoring settings", async () => {
     vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
-    vi.mocked(api.updateSettings).mockResolvedValue({
-      ...baseSettings,
-      scoringInstructions: {
-        value:
-          "Open to relocating, so do not mark down for location discrepancies.",
-        default: "",
-        override:
-          "Open to relocating, so do not mark down for location discrepancies.",
-      },
-    });
 
     renderPage();
 
     await openScoringSection();
 
-    const textarea = screen.getByLabelText(/scoring instructions/i);
-    fireEvent.change(textarea, {
-      target: {
-        value:
-          "Open to relocating, so do not mark down for location discrepancies.",
-      },
-    });
-
-    const saveButton = getSaveButton();
-    await waitFor(() => expect(saveButton).toBeEnabled());
-    fireEvent.click(saveButton);
-
-    await waitFor(() => expect(api.updateSettings).toHaveBeenCalled());
-    expect(api.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        scoringInstructions:
-          "Open to relocating, so do not mark down for location discrepancies.",
-      }),
-    );
+    expect(
+      screen.queryByLabelText(/scoring instructions/i),
+    ).not.toBeInTheDocument();
   });
 
   it("serializes prompt templates back to null when reset to defaults", async () => {

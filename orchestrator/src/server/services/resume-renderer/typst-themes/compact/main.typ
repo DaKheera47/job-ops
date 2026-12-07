@@ -1,4 +1,4 @@
-#set page(paper: "a4", margin: __PAGE_MARGIN__, fill: __BACKGROUND_COLOR__)
+#set page(paper: __PAGE_PAPER__, margin: __PAGE_MARGIN__, fill: __BACKGROUND_COLOR__)
 #set text(font: __BODY_FONT__, size: __BODY_SIZE__, lang: "en", fill: __TEXT_COLOR__)
 #set par(leading: __PAR_LEADING__)
 

@@ -4,7 +4,9 @@ import { settingsRegistry } from "@shared/settings-registry";
 import type {
   Job,
   JobPdfFreshness,
+  PdfPaperSize,
   PdfRenderer,
+  ResumeProjectsSettings,
   TypstTheme,
 } from "@shared/types";
 import { getCurrentDesignResumeOrNullOnLegacy } from "./design-resume";
@@ -38,7 +40,9 @@ export interface PdfFingerprintContext {
   typstTextColor: string | null;
   typstBackgroundColor: string | null;
   typstSecondaryBackgroundColor: string | null;
+  pdfPaperSize: PdfPaperSize;
   rxresumeBaseResumeId: string | null;
+  resumeProjects: ResumeProjectsSettings;
 }
 
 export async function resolvePdfFingerprintContext(): Promise<PdfFingerprintContext> {
@@ -46,6 +50,8 @@ export async function resolvePdfFingerprintContext(): Promise<PdfFingerprintCont
     designResume,
     rawRenderer,
     rawTypstTheme,
+    rawPaperSize,
+    rawResumeProjects,
     configuredBaseResume,
     rawBodyFont,
     rawHeadingFont,
@@ -57,6 +63,8 @@ export async function resolvePdfFingerprintContext(): Promise<PdfFingerprintCont
     getCurrentDesignResumeOrNullOnLegacy(),
     settingsRepo.getSetting("pdfRenderer"),
     settingsRepo.getSetting("typstTheme"),
+    settingsRepo.getSetting("pdfPaperSize"),
+    settingsRepo.getSetting("resumeProjects"),
     getConfiguredRxResumeBaseResumeId(),
     settingsRepo.getSetting("typstBodyFont"),
     settingsRepo.getSetting("typstHeadingFont"),
@@ -98,7 +106,13 @@ export async function resolvePdfFingerprintContext(): Promise<PdfFingerprintCont
       settingsRegistry.typstSecondaryBackgroundColor.parse(
         rawSecondaryBackgroundColor ?? undefined,
       ) ?? null,
+    pdfPaperSize:
+      settingsRegistry.pdfPaperSize.parse(rawPaperSize ?? undefined) ??
+      settingsRegistry.pdfPaperSize.default(),
     rxresumeBaseResumeId: configuredBaseResume.resumeId ?? null,
+    resumeProjects:
+      settingsRegistry.resumeProjects.parse(rawResumeProjects ?? undefined) ??
+      settingsRegistry.resumeProjects.default(),
   };
 }
 
@@ -120,7 +134,12 @@ export function createJobPdfFingerprint(
           typstSecondaryBackgroundColor: context.typstSecondaryBackgroundColor,
         }
       : {}),
+    // Omitted while unset so fingerprints stored before this field existed stay valid.
+    ...(context.pdfPaperSize !== "auto"
+      ? { paperSize: context.pdfPaperSize }
+      : {}),
     rxresumeBaseResumeId: context.rxresumeBaseResumeId,
+    resumeProjects: context.resumeProjects,
     designResumeDocumentId: context.designResumeDocumentId,
     designResumeRevision: context.designResumeRevision,
     designResumeUpdatedAt: context.designResumeUpdatedAt,
