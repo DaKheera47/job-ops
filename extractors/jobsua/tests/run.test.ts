@@ -3,6 +3,7 @@ import {
   extractCityFromOgTitle,
   extractJobPosting,
   matchesRequestedCityAny,
+  matchesTermInSlug,
   parseCandidate,
   pickJobsSitemapUrls,
   postingToJob,
@@ -154,6 +155,37 @@ describe("matchesRequestedCityAny", () => {
 
   it("does not match an unrelated city", () => {
     expect(matchesRequestedCityAny("Одесі", ["Kyiv"])).toBe(false);
+  });
+
+  it("passes a remote job regardless of the requested city", () => {
+    // Under "selected cities plus remote worldwide", a remote posting in any
+    // city must survive the city filter — matching lobbyx semantics.
+    expect(matchesRequestedCityAny("Київ", ["Lutsk"], true)).toBe(true);
+    expect(matchesRequestedCityAny("", ["Lutsk"], true)).toBe(true);
+  });
+});
+
+describe("matchesTermInSlug", () => {
+  it("matches when ANY of several terms is present (not all)", () => {
+    // A single job slug can only ever describe one role, so requiring every
+    // term of a multi-term profile matched nothing — the every→some regression.
+    expect(
+      matchesTermInSlug("outbound sales manager", [
+        "business development manager",
+        "sales manager",
+        "project manager",
+      ]),
+    ).toBe(true);
+  });
+
+  it("returns false when no term is present", () => {
+    expect(
+      matchesTermInSlug("kuhar v rodinu", ["sales manager", "project manager"]),
+    ).toBe(false);
+  });
+
+  it("passes when no terms are requested", () => {
+    expect(matchesTermInSlug("anything", [])).toBe(true);
   });
 });
 

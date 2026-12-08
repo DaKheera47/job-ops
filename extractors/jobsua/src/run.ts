@@ -145,9 +145,12 @@ export function pickJobsSitemapUrls(indexLocs: string[]): string[] {
   return ukrainian.length > 0 ? ukrainian : jobs;
 }
 
-function matchesTermInSlug(slugText: string, terms: string[]): boolean {
+export function matchesTermInSlug(slugText: string, terms: string[]): boolean {
   if (terms.length === 0) return true;
-  return terms.every((term) => {
+  // A slug describes one job, so it can only ever match ONE search term.
+  // Requiring every term (the previous behavior) meant a multi-term profile
+  // matched nothing at all.
+  return terms.some((term) => {
     const needle = term.trim().toLowerCase();
     if (!needle) return true;
     return slugText.includes(needle);
@@ -294,8 +297,12 @@ function cityMatchVariants(jobCity: string): string[] {
 export function matchesRequestedCityAny(
   jobCity: string,
   requestedCities: string[],
+  isRemote = false,
 ): boolean {
   if (requestedCities.length === 0) return true;
+  // Remote jobs satisfy a city-scoped search under the "selected cities plus
+  // remote worldwide" scope, matching the lobbyx extractor's semantics.
+  if (isRemote) return true;
   const jobCanonical = canonicalizeCity(jobCity);
   return requestedCities.some((requested) => {
     if (canonicalizeCity(requested) === jobCanonical) return true;
@@ -556,7 +563,10 @@ export async function runJobsua(
 
       const ogTitle = extractOgTitle(html);
       const city = extractCityFromOgTitle(ogTitle);
-      if (!matchesRequestedCityAny(city, cityLocations)) continue;
+      const title = typeof posting.title === "string" ? posting.title : "";
+      if (!matchesRequestedCityAny(city, cityLocations, detectRemote(title))) {
+        continue;
+      }
 
       const job = postingToJob({ candidate, posting, ogTitle });
       if (!job) continue;
