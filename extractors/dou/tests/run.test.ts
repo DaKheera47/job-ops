@@ -207,6 +207,38 @@ describe("runDou", () => {
     expect(result.jobs[0]?.employer).toBe("Beta");
   });
 
+  it("keeps remote listings even when they are not in a requested city", async () => {
+    // Under "selected cities plus remote worldwide", a віддалено job must
+    // survive the city filter — matching the lobbyx extractor's semantics.
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      createResponse(
+        feedXml([
+          {
+            title: "Engineer в Acme, Київ, віддалено",
+            link: SAMPLE_LINK,
+            description: "<p>Work remotely.</p>",
+          },
+          {
+            title: "Engineer в Beta, Львів",
+            link: "https://jobs.dou.ua/companies/beta/vacancies/900001/",
+            description: "<p>Work in Lviv.</p>",
+          },
+        ]),
+      ),
+    );
+
+    const result = await runDou({
+      selectedCountry: "ukraine",
+      searchTerms: ["engineer"],
+      cityLocations: ["Lutsk"],
+      fetchImpl: fetchMock,
+    });
+
+    expect(result.jobs).toHaveLength(1);
+    expect(result.jobs[0]?.isRemote).toBe(true);
+    expect(result.jobs[0]?.employer).toBe("Acme");
+  });
+
   it("caps jobs per term at maxJobsPerTerm", async () => {
     const items = Array.from({ length: 5 }, (_, index) => ({
       title: `Engineer ${index} в Acme, Київ`,

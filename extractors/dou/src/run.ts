@@ -451,8 +451,12 @@ export async function runDou(options: RunDouOptions = {}): Promise<DouResult> {
 
         const mapped = mapDouItem(item);
         if (!mapped) continue;
+        // Remote jobs satisfy a city-scoped search under the "selected cities
+        // plus remote worldwide" scope, matching the lobbyx extractor's
+        // semantics; DOU marks remote as "віддалено" in the title metadata.
         if (
           cityLocations.length > 0 &&
+          !mapped.job.isRemote &&
           !matchesRequestedCityAny(mapped.locationList, cityLocations)
         ) {
           continue;
