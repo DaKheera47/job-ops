@@ -289,17 +289,6 @@ function matchesRequestedCityAny(
   return requestedCities.some((city) => matchesRequestedCity(card.city, city));
 }
 
-async function fetchListingPage(
-  fetchImpl: typeof fetch,
-  url: string,
-): Promise<string> {
-  const response = await fetchImpl(url, { headers: LOBBYX_REQUEST_HEADERS });
-  if (!response.ok) {
-    throw new Error(`Lobby X listing request failed with ${response.status}`);
-  }
-  return response.text();
-}
-
 async function fetchDetailDescription(
   fetchImpl: typeof fetch,
   jobUrl: string,
@@ -363,10 +352,18 @@ export async function runLobbyx(
 
       options.onProgress?.({ type: "page_start", pageIndex, searchTerm: "" });
 
-      const html = await fetchListingPage(
-        fetchImpl,
-        buildListingUrl({ cityLocations, pageIndex }),
-      );
+      const listingUrl = buildListingUrl({ cityLocations, pageIndex });
+      const response = await fetchImpl(listingUrl, {
+        headers: LOBBYX_REQUEST_HEADERS,
+      });
+      // A WordPress city archive 404s on page/2/ once it has no further pages.
+      // Only a missing page 1 means the city slug is bad; aborting on a
+      // pagination 404 would discard the jobs already parsed from page 1.
+      if (response.status === 404 && pageIndex > 1) break;
+      if (!response.ok) {
+        throw new Error(`Lobby X listing request failed with ${response.status}`);
+      }
+      const html = await response.text();
       const archiveCity = cityLocations[0]
         ? cityLocations[0].trim()
         : undefined;

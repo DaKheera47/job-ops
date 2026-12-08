@@ -252,6 +252,34 @@ describe("runLobbyx", () => {
     expect(result.jobs).toHaveLength(3);
   });
 
+  it("keeps page-1 jobs and stops cleanly when pagination returns 404", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        createResponse(
+          listingHtml([
+            { slug: "a", employer: "A", title: "Analyst", open: true },
+          ]),
+        ),
+      )
+      .mockResolvedValueOnce(
+        createResponse("<div class='vacancy-description'><p>x</p></div>"),
+      )
+      // WordPress city archives 404 once past the last page; that is a normal
+      // end-of-archive signal, not a fatal error, and must not discard page 1.
+      .mockResolvedValue({ ok: false, status: 404 } as Response);
+
+    const result = await runLobbyx({
+      selectedCountry: "ukraine",
+      cityLocations: ["Lutsk"],
+      fetchImpl: fetchMock,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.jobs).toHaveLength(1);
+    expect(result.jobs[0]?.sourceJobId).toBe("a");
+  });
+
   it("reports an error when the listing request fails", async () => {
     const fetchMock = vi
       .fn()
