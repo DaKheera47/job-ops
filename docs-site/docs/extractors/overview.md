@@ -24,6 +24,7 @@ Extractor integrations are now registered through manifests and loaded automatic
 | [Seek](/docs/next/extractors/seek) | Australia/NZ job search via Apify | Requires Apify API token; actor runs incur cost ($1.50/1,000 results; free tier ~3,000/month) | `APIFY_TOKEN`, `SEEK_MAX_JOBS_PER_TERM`, `SEEK_APIFY_ACTOR_ID` | Calls the `unfenced-group/seek-com-au-scraper` Apify actor per term, maps results, and de-duplicates by source id / URL |
 | [FreeHire](/docs/next/extractors/freehire) | Broad job discovery through FreeHire's public agent API | No credentials required; API availability and rate limits are controlled by FreeHire | existing pipeline `searchTerms`, selected country/cities, `jobspyResultsWanted`, workplace type | Requests full Markdown descriptions and enriched job metadata, then de-duplicates original upstream URLs across sources |
 | [EuroJobs](/docs/next/extractors/eurojobs) | IT roles in the EU, EEA, UK, and Switzerland through the public EuroJobs API | No credentials required; European countries only; API availability and rate limits are controlled by EuroJobs | existing pipeline `searchTerms`, selected country/cities, `jobspyResultsWanted`, workplace type | Paginates search results, fetches full descriptions for new jobs one at a time, links to the eurojobs.ai job page, and de-duplicates by source id / URL |
+| [DOU](/docs/next/extractors/dou) | Ukrainian and Ukraine-remote IT roles through the public DOU RSS feed | No credentials required; Ukraine-only; feed returns at most 25 items per search term | existing pipeline `searchTerms`, selected country/cities, `DOU_MAX_JOBS_PER_TERM` / `jobspyResultsWanted` | Reads the vacancies RSS feed, splits employer/salary/location from the item title, transliterates Cyrillic cities for filtering, detects `віддалено` as remote, and de-duplicates by source id / URL |
 | [UKVisaJobs](/docs/next/extractors/ukvisajobs) | UK visa sponsorship-focused roles | Requires authenticated session and periodic token/cookie refresh | `UKVISAJOBS_EMAIL`, `UKVISAJOBS_PASSWORD`, `UKVISAJOBS_MAX_JOBS`, `UKVISAJOBS_SEARCH_KEYWORD` | API pagination + dataset output; orchestrator de-dupes and may fetch missing descriptions |
 | [Manual Import](/docs/next/extractors/manual) | One-off jobs not covered by scrapers | Inference quality depends on model/provider and input quality; some URLs cannot be fetched reliably | App/API endpoints (`/api/manual-jobs/infer`, `/api/manual-jobs/import`) | Accepts text/HTML/URL, runs inference, then saves and scores job after review |
 
@@ -39,6 +40,7 @@ Extractor integrations are now registered through manifests and loaded automatic
 - Use **Seek** when targeting Australia/NZ roles via the Apify-powered Seek scraper.
 - Use **FreeHire** for broad API-backed coverage without another credential.
 - Use **EuroJobs** when targeting IT roles in Europe without another credential.
+- Use **DOU** when targeting Ukrainian or Ukraine-remote IT roles from the local DOU board.
 - Use **Gradcracker** when targeting graduate pipelines in the UK.
 - Use **UKVisaJobs** for sponsorship-specific UK searches.
 - Use **Manual Import** when you already have a specific posting and need direct import.
@@ -69,6 +71,7 @@ Many runs combine sources: broad discovery first, then manual import for high-pr
 - [Seek](/docs/next/extractors/seek)
 - [FreeHire](/docs/next/extractors/freehire)
 - [EuroJobs](/docs/next/extractors/eurojobs)
+- [DOU](/docs/next/extractors/dou)
 - [UKVisaJobs](/docs/next/extractors/ukvisajobs)
 - [Manual Import](/docs/next/extractors/manual)
 - [Add an Extractor](/docs/next/workflows/add-an-extractor)
