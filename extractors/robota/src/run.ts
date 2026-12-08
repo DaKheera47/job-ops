@@ -17,6 +17,7 @@ const BASE_URL = "https://robota.ua";
 const DEFAULT_MAX_JOBS = 50;
 const NAVIGATION_TIMEOUT_MS = 60_000;
 const CHALLENGE_TIMEOUT_MS = 30_000;
+const LISTING_RENDER_TIMEOUT_MS = 15_000;
 const PAGE_DELAY_MS = 1_200;
 const MAX_PAGES = 40;
 const NATIONWIDE_SLUG = "ukraine";
@@ -450,6 +451,21 @@ async function collectForUrl(params: {
       );
       if (challenge) {
         return { cards: [], challengeRequired: challenge };
+      }
+
+      // robota ships a ~12 KB Cloudflare JS-detect shell at domcontentloaded
+      // and renders the listing cards via JS ~2s later. Reading content()
+      // immediately parses the empty shell as a real page — 0 cards, silent
+      // "success: true, jobs: 0". Wait for the first card so the listings are
+      // in the DOM. A genuinely empty search never renders one, so the
+      // timeout is caught and we parse whatever is there (still 0 cards).
+      try {
+        await page.waitForSelector("a.new-design-card", {
+          timeout: LISTING_RENDER_TIMEOUT_MS,
+        });
+      } catch {
+        // Timeout means either a genuinely empty listing or a wall we don't
+        // block on — parse the current DOM either way.
       }
 
       const html = await page.content();
