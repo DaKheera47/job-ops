@@ -509,4 +509,58 @@ describe("LlmService provider normalization", () => {
     const [requestedUrl] = fetchSpy.mock.calls[0] ?? [];
     expect(String(requestedUrl)).toBe("https://api.orcarouter.ai/v1/models");
   });
+
+  it("lists Nodecode chat models from /models and excludes non-chat and classifier-only models", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: "nodecode-cyber-v1", kind: "chat" },
+            { id: "nodecode-decide-v1", kind: "chat" },
+            { id: "nodecode-image-v1", kind: "image" },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const llm = new LlmService({
+      provider: "nodecode",
+      apiKey: "sk-nc-tenant-test",
+      allowEnvironmentCredentials: false,
+    });
+    expect(llm.getProvider()).toBe("nodecode");
+    expect(await llm.listModels()).toEqual(["nodecode-cyber-v1"]);
+    const [requestedUrl, init] = fetchSpy.mock.calls[0] ?? [];
+    expect(String(requestedUrl)).toBe("https://api.nodecode.ai/v1/models");
+    expect((init?.headers as Record<string, string>)?.Authorization).toBe(
+      "Bearer sk-nc-tenant-test",
+    );
+  });
+
+  it("validates Nodecode credentials against /models", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            type: "authentication_error",
+            message: "Invalid or missing API key.",
+            code: "invalid_api_key",
+          },
+        }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const llm = new LlmService({
+      provider: "nodecode",
+      apiKey: "sk-nc-invalid",
+      allowEnvironmentCredentials: false,
+    });
+    const res = await llm.validateCredentials();
+    expect(res.valid).toBe(false);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toBe(
+      "https://api.nodecode.ai/v1/models",
+    );
+  });
 });
