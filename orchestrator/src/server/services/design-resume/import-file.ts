@@ -44,6 +44,7 @@ type SupportedRuntimeProvider =
   | "anthropic"
   | "openrouter"
   | "orcarouter"
+  | "nodecode"
   | "litellm"
   | "glm"
   | "gemini"
@@ -352,6 +353,9 @@ function normalizeRuntimeProvider(
   if (normalized === "orcarouter" || normalized === "orca_router") {
     return "orcarouter";
   }
+  if (normalized === "nodecode") {
+    return "nodecode";
+  }
   if (normalized === "litellm" || normalized === "litellm_proxy") {
     return "litellm";
   }
@@ -490,6 +494,7 @@ function resolveChatCompletionsUrl(
     | "ollama"
     | "lmstudio"
     | "orcarouter"
+    | "nodecode"
     | "litellm",
 ): string {
   const normalized = normalizeBaseUrlOrEndpoint(baseUrlOrEndpoint);
@@ -1134,7 +1139,7 @@ function parseReactiveResumeJsonFile(content: string): DesignResumeJson {
 }
 
 function buildCapabilityErrorMessage(provider: string): string {
-  return `Resume file import is not available for the current AI provider (${provider}). Connect OpenAI, Anthropic, OpenRouter, OrcaRouter, Gemini, Gemini (CLI), Codex, OpenAI-compatible, Ollama, or LM Studio to import resumes. PDF and DOCX files can be converted to plain text locally before extraction when native file upload is unavailable.`;
+  return `Resume file import is not available for the current AI provider (${provider}). Connect OpenAI, Anthropic, OpenRouter, OrcaRouter, Nodecode, Gemini, Gemini (CLI), Codex, OpenAI-compatible, Ollama, or LM Studio to import resumes. PDF and DOCX files can be converted to plain text locally before extraction when native file upload is unavailable.`;
 }
 
 function isFileCapabilityError(message: string): boolean {
@@ -1192,6 +1197,7 @@ function isTextOnlyImportProvider(provider: SupportedRuntimeProvider): boolean {
     provider === "ollama" ||
     provider === "lmstudio" ||
     provider === "orcarouter" ||
+    provider === "nodecode" ||
     provider === "litellm" ||
     provider === "codex"
   );
@@ -1203,6 +1209,7 @@ function providerRequiresApiKey(provider: SupportedRuntimeProvider): boolean {
     provider === "anthropic" ||
     provider === "openrouter" ||
     provider === "orcarouter" ||
+    provider === "nodecode" ||
     provider === "gemini" ||
     provider === "glm"
   );
@@ -1615,12 +1622,14 @@ function getDefaultChatCompletionsBaseUrl(
     | "ollama"
     | "lmstudio"
     | "orcarouter"
+    | "nodecode"
     | "litellm",
 ): string {
   if (provider === "ollama") return "http://localhost:11434";
   if (provider === "lmstudio") return "http://localhost:1234";
   if (provider === "glm") return "https://api.z.ai/api/paas/v4";
   if (provider === "orcarouter") return "https://api.orcarouter.ai/v1";
+  if (provider === "nodecode") return "https://api.nodecode.ai/v1";
   if (provider === "litellm") return "http://localhost:4000";
   return "https://api.openai.com";
 }
@@ -1632,6 +1641,7 @@ async function extractWithTextChatCompletions(args: {
     | "ollama"
     | "lmstudio"
     | "orcarouter"
+    | "nodecode"
     | "litellm";
   apiKey: string | null;
   baseUrl: string | null;
@@ -1930,6 +1940,7 @@ async function extractResumeFromProvider(args: {
     args.provider === "ollama" ||
     args.provider === "lmstudio" ||
     args.provider === "orcarouter" ||
+    args.provider === "nodecode" ||
     args.provider === "litellm"
   ) {
     const text = args.documentText?.trim();

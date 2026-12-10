@@ -275,6 +275,7 @@ export class LlmService {
       this.provider !== "ollama" &&
       this.provider !== "requesty" &&
       this.provider !== "api_route" &&
+      this.provider !== "nodecode" &&
       this.provider !== "orcarouter"
     ) {
       return [];
@@ -310,6 +311,9 @@ export class LlmService {
               model,
             ),
         );
+      }
+      if (this.provider === "nodecode") {
+        return this.listNodecodeModels();
       }
       if (this.provider === "orcarouter") {
         return this.listRequestyModels();
@@ -753,6 +757,39 @@ export class LlmService {
       .filter(Boolean);
   }
 
+  private async listNodecodeModels(): Promise<string[]> {
+    const response = await fetch(joinUrl(this.baseUrl, "/models"), {
+      method: "GET",
+      headers: buildHeaders({
+        apiKey: this.apiKey,
+        provider: this.provider,
+      }),
+    });
+
+    if (!response.ok) {
+      const detail = await getResponseDetail(response);
+      throw new Error(detail || `Nodecode returned ${response.status}.`);
+    }
+
+    const payload = (await response.json()) as {
+      data?: Array<{ id?: string | null; kind?: string | null }>;
+    };
+    return (payload.data ?? [])
+      .filter((entry) => {
+        const kind = entry.kind?.trim().toLowerCase();
+        if (kind && kind !== "chat") return false;
+        const id = entry.id?.trim().toLowerCase() ?? "";
+        return (
+          Boolean(id) &&
+          !/^nodecode-decide(?:-|$)|image|embedding|rerank|whisper|(?:^|[-/])(?:tts|asr)(?:[-/]|$)/i.test(
+            id,
+          )
+        );
+      })
+      .map((entry) => entry.id?.trim() ?? "")
+      .filter(Boolean);
+  }
+
   private async listRequestyModels(): Promise<string[]> {
     const response = await fetch(joinUrl(this.baseUrl, "/models"), {
       method: "GET",
@@ -833,6 +870,7 @@ function normalizeProvider(
   if (normalized === "codex") return "codex";
   if (normalized === "requesty") return "requesty";
   if (normalized === "api_route") return "api_route";
+  if (normalized === "nodecode") return "nodecode";
   if (normalized === "orcarouter") return "orcarouter";
   if (normalized && normalized !== "openrouter") {
     logger.warn("Unknown LLM provider, defaulting to openrouter", {
@@ -887,6 +925,7 @@ function normalizeGeminiModelName(value: string): string {
 
 function getPreferredModel(provider: LlmProvider): string | null {
   if (provider === "api_route") return "gpt-6.1-sol";
+  if (provider === "nodecode") return "nodecode-cyber-v1";
   if (provider === "atlascloud") return "deepseek-ai/deepseek-v3.2";
   if (provider === "openai") return "gpt-5.4-mini";
   if (provider === "anthropic") return "claude-sonnet-4-6";
