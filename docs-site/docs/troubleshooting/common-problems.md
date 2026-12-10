@@ -51,7 +51,8 @@ npm --workspace docs-site run build
 - Open **Settings -> Model** and check both the provider and the current model preview.
 - If you recently switched providers, leave the model fields blank to use the provider default, or select a provider-compatible model and save again.
 - For `openai`, JobOps defaults to `gpt-5.4-mini` when the model field is blank.
-- For `codex`, JobOps defaults to `gpt-5.4-mini` when the model field is blank.
+- For `codex`, JobOps defaults to `gpt-6-luna` when no model override applies. Sign in and select one of the models reported by your Codex session if the default is unavailable.
+- For `claude_cli`, JobOps defaults to `claude-haiku-5-5` when no model override applies. The model picker shows suggestions. Check access using your Claude Code login.
 - For `glm`, JobOps defaults to `glm-5.1` and `https://api.z.ai/api/paas/v4` when the model/base URL fields are blank.
 - For `gemini`, JobOps defaults to `google/gemini-3-flash-preview` when the model field is blank.
 

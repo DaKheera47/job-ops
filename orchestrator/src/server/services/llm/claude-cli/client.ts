@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { logger } from "@infra/logger";
+import { DEFAULT_CLAUDE_CLI_MODEL } from "@shared/settings-registry";
 import {
   getLlmMessageText,
   type JsonSchemaDefinition,
@@ -21,8 +22,12 @@ const VALIDATION_SCHEMA: JsonSchemaDefinition = {
   },
 };
 
-/** Models commonly available via Claude Code CLI. */
+/** Documented suggestions, not a list of models enabled for this login. */
 export const CLAUDE_CLI_SUGGESTED_MODELS: string[] = [
+  DEFAULT_CLAUDE_CLI_MODEL,
+  "claude-sonnet-5-5",
+  "claude-opus-5-5",
+  "claude-fable-5-2",
   "claude-sonnet-5",
   "claude-opus-4-8",
   "claude-haiku-4-5-20251001",
@@ -395,9 +400,7 @@ export class ClaudeCliClient {
   }
 
   listModels(): Promise<string[]> {
-    const preferred = "claude-sonnet-5";
-    const rest = CLAUDE_CLI_SUGGESTED_MODELS.filter((m) => m !== preferred);
-    return Promise.resolve([preferred, ...rest]);
+    return Promise.resolve([...CLAUDE_CLI_SUGGESTED_MODELS]);
   }
 
   async callJson(

@@ -572,12 +572,12 @@ describe("Model Selection Logic", () => {
         },
       } as any);
 
-      await expect(resolveLlmModel("tailoring")).resolves.toBe("gpt-5.4-mini");
+      await expect(resolveLlmModel("tailoring")).resolves.toBe("gpt-6-luna");
       await expect(
         resolveLlmRuntimeSettings("tailoring"),
       ).resolves.toMatchObject({
         provider: "codex",
-        model: "gpt-5.4-mini",
+        model: "gpt-6-luna",
       });
     });
 
