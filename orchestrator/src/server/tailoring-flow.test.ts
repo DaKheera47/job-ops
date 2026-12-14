@@ -1,14 +1,18 @@
 import { trackServerProductEvent } from "@infra/product-analytics";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { generateFinalPdf } from "./pipeline/orchestrator";
+import { generateFinalPdf, processJob } from "./pipeline/orchestrator";
 import * as jobsRepo from "./repositories/jobs";
 import * as pdfService from "./services/pdf";
 import * as pdfFingerprint from "./services/pdf-fingerprint";
 import { removeStoredJobPdf } from "./services/pdf-storage";
+import { getProfile } from "./services/profile";
 
 // Mock dependencies
 vi.mock("./repositories/jobs");
 vi.mock("./services/pdf");
+vi.mock("./services/profile", () => ({
+  getProfile: vi.fn(),
+}));
 vi.mock("./services/pdf-storage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./services/pdf-storage")>()),
   removeStoredJobPdf: vi.fn(),
@@ -72,6 +76,42 @@ describe("Tailoring Flow", () => {
     expect(result).toEqual({ success: false, error: "Job not found" });
     expect(pdfService.generatePdf).not.toHaveBeenCalled();
     expect(jobsRepo.finalizeGeneratedPdfIfCurrent).not.toHaveBeenCalled();
+  });
+
+  it("moves a job to ready without AI tailoring or PDF generation when requested", async () => {
+    vi.mocked(jobsRepo.getJobById).mockResolvedValue({
+      id: "job-ready-without-pdf",
+      status: "discovered",
+      jobDescription: "A role",
+      tailoredSummary: "Existing summary",
+      tailoredHeadline: "Existing headline",
+      tracerLinksEnabled: false,
+    } as any);
+    vi.mocked(jobsRepo.updateJob).mockResolvedValue({
+      id: "job-ready-without-pdf",
+      status: "ready",
+      tracerLinksEnabled: false,
+    } as any);
+    vi.mocked(getProfile).mockResolvedValue({} as any);
+
+    const result = await processJob("job-ready-without-pdf", {
+      fields: ["summary"],
+      skipTailoring: true,
+      skipPdfGeneration: true,
+    });
+
+    expect(result).toEqual({ success: true });
+    expect(jobsRepo.updateJob).toHaveBeenLastCalledWith(
+      "job-ready-without-pdf",
+      { status: "ready" },
+    );
+    expect(getProfile).not.toHaveBeenCalled();
+    expect(pdfService.generatePdf).not.toHaveBeenCalled();
+    expect(trackServerProductEvent).toHaveBeenCalledWith(
+      "job_moved_to_ready",
+      expect.objectContaining({ origin: "move_to_ready" }),
+      expect.any(Object),
+    );
   });
 
   it("removes a finished PDF when the job was deleted during rendering", async () => {

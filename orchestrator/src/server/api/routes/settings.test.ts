@@ -127,6 +127,8 @@ describe.sequential("Settings API routes", () => {
     expect(body.data.rxresumeUrl).toBe("https://env.rxresume.example.com");
     expect(body.data.pdfRenderer.value).toBe("rxresume");
     expect(body.data.pdfRenderer.default).toBe("rxresume");
+    expect(body.data.autoTailorOnMoveToReady.value).toBe(true);
+    expect(body.data.autoTailorOnMoveToReady.default).toBe(true);
     expect(body.data.llmApiKeyHint).toBe("secr");
     expect(body.data).not.toHaveProperty("basicAuthUser");
     expect(body.data).not.toHaveProperty("basicAuthPassword");
@@ -583,6 +585,55 @@ describe.sequential("Settings API routes", () => {
 
     expect(protectedSettingsRes.status).toBe(403);
     expect(protectedSettingsBody.error.code).toBe("FORBIDDEN");
+  });
+
+  it("allows non-admin users to opt out of automatic resume tailoring", async () => {
+    await stopServer({ server, closeDb, tempDir });
+    ({ server, baseUrl, closeDb, tempDir } = await startServer({
+      env: AUTH_ENV,
+    }));
+
+    const adminToken = await login(baseUrl, "admin", "secret");
+    const createUserRes = await fetch(`${baseUrl}/api/workspaces/users`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        username: "resume-user",
+        password: "resume-user-secret",
+      }),
+    });
+    expect(createUserRes.status).toBe(201);
+    const userToken = await login(baseUrl, "resume-user", "resume-user-secret");
+
+    const saveRes = await fetch(`${baseUrl}/api/settings`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${userToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ autoTailorOnMoveToReady: false }),
+    });
+    const saveBody = await saveRes.json();
+
+    expect(saveRes.status).toBe(200);
+    expect(saveBody.data.autoTailorOnMoveToReady.value).toBe(false);
+    expect(saveBody.data.autoTailorOnMoveToReady.override).toBe(false);
+
+    const mixedRes = await fetch(`${baseUrl}/api/settings`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${userToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        autoTailorOnMoveToReady: false,
+        llmApiKey: "attacker-controlled-value",
+      }),
+    });
+    expect(mixedRes.status).toBe(403);
   });
 
   it("preserves upstream 404 from Reactive Resume project lookup", async () => {

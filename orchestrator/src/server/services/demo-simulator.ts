@@ -14,6 +14,8 @@ import type {
 
 type ProcessOptions = {
   force?: boolean;
+  skipTailoring?: boolean;
+  skipPdfGeneration?: boolean;
   fields?: Array<"summary" | "headline" | "skills" | "projects">;
 };
 
@@ -158,8 +160,16 @@ export async function simulateProcessJob(
   jobId: string,
   options?: ProcessOptions,
 ): Promise<{ success: boolean; error?: string }> {
-  const summarize = await simulateSummarizeJob(jobId, options);
-  if (!summarize.success) return summarize;
+  if (!options?.skipTailoring) {
+    const summarize = await simulateSummarizeJob(jobId, options);
+    if (!summarize.success) return summarize;
+  }
+  if (options?.skipPdfGeneration) {
+    const updated = await jobsRepo.updateJob(jobId, { status: "ready" });
+    return updated
+      ? { success: true }
+      : { success: false, error: "Job not found" };
+  }
   return simulateGeneratePdf(jobId);
 }
 

@@ -1634,6 +1634,84 @@ describe.sequential("Jobs API routes", () => {
     }
   });
 
+  it("skips automatic AI tailoring and PDF generation when that preference is disabled", async () => {
+    const { createJob } = await import("@server/repositories/jobs");
+    const { setSetting } = await import("@server/repositories/settings");
+    const { processJob } = await import("@server/pipeline/index");
+    const job = await createJob({
+      source: "manual",
+      title: "Bring My Own Resume",
+      employer: "Acme",
+      jobUrl: "https://example.com/job/no-auto-tailor",
+      jobDescription: "Test description",
+    });
+    await setSetting("autoTailorOnMoveToReady", "0");
+
+    const res = await fetch(`${baseUrl}/api/jobs/actions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "move_to_ready",
+        jobIds: [job.id],
+      }),
+    });
+    const body = await res.json();
+
+    expect(body.data.succeeded).toBe(1);
+    expect(vi.mocked(processJob)).toHaveBeenCalledWith(
+      job.id,
+      expect.objectContaining({
+        analyticsOrigin: "move_to_ready",
+        skipTailoring: true,
+        skipPdfGeneration: true,
+      }),
+    );
+  });
+
+  it("resolves the automatic tailoring preference within the active tenant", async () => {
+    const { db, schema } = await import("@server/db");
+    const { setSetting } = await import("@server/repositories/settings");
+    const { buildJobActionExecutionOptions } = await import(
+      "@server/services/jobs/actions"
+    );
+    const { runWithRequestContext } = await import("@infra/request-context");
+
+    db.insert(schema.tenants)
+      .values({
+        id: "tenant-no-auto-tailor",
+        name: "No auto tailor",
+        slug: "tenant-no-auto-tailor",
+      })
+      .run();
+    await runWithRequestContext(
+      {
+        requestId: "tenant-no-auto-tailor-setting",
+        tenantId: "tenant-no-auto-tailor",
+      },
+      () => setSetting("autoTailorOnMoveToReady", "0"),
+    );
+
+    const disabledOptions = await runWithRequestContext(
+      {
+        requestId: "tenant-no-auto-tailor-action",
+        tenantId: "tenant-no-auto-tailor",
+      },
+      () => buildJobActionExecutionOptions("move_to_ready"),
+    );
+    const defaultOptions = await runWithRequestContext(
+      {
+        requestId: "tenant-default-auto-tailor-action",
+        tenantId: "tenant_default",
+      },
+      () => buildJobActionExecutionOptions("move_to_ready"),
+    );
+
+    expect(disabledOptions.skipTailoring).toBe(true);
+    expect(disabledOptions.skipPdfGeneration).toBe(true);
+    expect(defaultOptions).not.toHaveProperty("skipTailoring");
+    expect(defaultOptions).not.toHaveProperty("skipPdfGeneration");
+  });
+
   it("runs rescore action with partial failures", async () => {
     const { createJob, updateJob } = await import("@server/repositories/jobs");
     const { scoreJobSuitability } = await import("@server/services/scorer");

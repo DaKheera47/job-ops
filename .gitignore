@@ -29,6 +29,7 @@ tmp/
 
 # Virtual environment for Python
 .venv
+.idea
 
 # Runtime storage artifacts
 orchestrator/storage

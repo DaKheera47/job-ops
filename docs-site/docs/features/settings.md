@@ -102,6 +102,8 @@ Each meter includes completed usage and work currently in progress. Limits reset
 - Default: Markdown rendering is enabled
 - Toggle `Auto-tailor manually imported jobs` to control whether jobs created through Manual Import immediately run tailoring + suitability scoring + PDF generation, or land in Discovered so you can tailor them later
 - Default: Auto-tailor on import is enabled. The per-import "Tailor automatically after import" checkbox in the Manual Import review step defaults to this setting and can override it for a single import
+- Toggle `Generate a tailored resume when moving jobs to Ready` to control whether moving a discovered job to Ready automatically uses AI to tailor its summary and selected projects and then generates a PDF
+- Default: Automatic tailoring on move to Ready is enabled. Turn it off to skip those AI and PDF steps and use your own resume; manual tailoring and PDF generation remain available
 
 ### Writing Style & Language
 

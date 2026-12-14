@@ -282,6 +282,11 @@ export const createAppSettings = (
     default: true,
     override: null,
   },
+  autoTailorOnMoveToReady: {
+    value: true,
+    default: true,
+    override: null,
+  },
   chatStyleTone: {
     value: "professional",
     default: "professional",
