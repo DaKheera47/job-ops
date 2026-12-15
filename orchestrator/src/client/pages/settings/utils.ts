@@ -137,7 +137,7 @@ const PROVIDER_KEY_HELPERS: Record<
 > = {
   atlascloud: {
     text: "Create a key at atlascloud.ai",
-    href: "https://www.atlascloud.ai/console/api-keys",
+    href: "https://www.atlascloud.ai/console/api-keys?utm_source=github&utm_medium=link&utm_campaign=job-ops",
   },
   litellm: {
     text: "Optional virtual key issued by your LiteLLM proxy",

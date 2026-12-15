@@ -28,7 +28,7 @@ describe("settings utils", () => {
 
   it("exposes provider key links for hosted providers", () => {
     expect(getLlmProviderConfig("atlascloud").keyHelperHref).toBe(
-      "https://www.atlascloud.ai/console/api-keys",
+      "https://www.atlascloud.ai/console/api-keys?utm_source=github&utm_medium=link&utm_campaign=job-ops",
     );
     expect(getLlmProviderConfig("openrouter").keyHelperHref).toBe(
       "https://openrouter.ai/keys",
