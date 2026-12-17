@@ -1190,6 +1190,34 @@ describe("importDesignResumeFromFile", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("reports an unavailable Codex model during resume import", async () => {
+    modelSelection.resolveLlmRuntimeSettings.mockResolvedValue({
+      provider: "codex",
+      model: "gpt-6-luna",
+      baseUrl: null,
+      apiKey: null,
+    });
+    codexCallJsonMock.mockRejectedValueOnce(
+      new Error("The 'gpt-6-luna' model is not supported (model_not_found)."),
+    );
+
+    await expect(
+      importDesignResumeFromFile({
+        fileName: "resume.pdf",
+        mediaType: "application/pdf",
+        dataBase64: Buffer.from("pdf-data").toString("base64"),
+      }),
+    ).rejects.toMatchObject({
+      status: 502,
+      message: expect.stringContaining(
+        'Codex could not use model "gpt-6-luna"',
+      ),
+    });
+    expect(
+      designResumeService.replaceCurrentDesignResumeDocument,
+    ).not.toHaveBeenCalled();
+  });
+
   it("does not misclassify unrelated upstream errors as file capability failures", async () => {
     vi.mocked(fetch).mockResolvedValue(
       new Response(

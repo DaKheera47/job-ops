@@ -88,8 +88,8 @@ export const DEFAULT_API_ROUTE_MODEL = "gpt-6.1-sol";
 export const DEFAULT_OPENAI_MODEL = "gpt-5.4-mini";
 export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6";
 export const DEFAULT_GLM_MODEL = "glm-5.1";
-export const DEFAULT_CODEX_MODEL = "gpt-5.4-mini";
-export const DEFAULT_CLAUDE_CLI_MODEL = "claude-sonnet-5";
+export const DEFAULT_CODEX_MODEL = "gpt-6-luna";
+export const DEFAULT_CLAUDE_CLI_MODEL = "claude-haiku-5-5";
 
 export function getDefaultModelForProvider(
   provider: string | null | undefined,

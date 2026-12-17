@@ -49,6 +49,7 @@ export const LLM_MODEL_SUGGESTION_PROVIDERS = [
   "gemini",
   "gemini_cli",
   "claude_cli",
+  "codex",
   "ollama",
   "requesty",
   "api_route",

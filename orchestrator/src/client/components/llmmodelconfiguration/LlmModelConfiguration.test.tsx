@@ -1,4 +1,4 @@
-import { getLlmModels } from "@client/api";
+import { getCodexAuthStatus, getLlmModels } from "@client/api";
 import {
   act,
   fireEvent,
@@ -71,15 +71,56 @@ describe("LlmModelConfiguration", () => {
 
     expect(screen.getByText("Codex Sign-In")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Refresh models" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Refresh models" }),
+    ).toBeDisabled();
     expect(screen.queryByLabelText(/api key/i)).not.toBeInTheDocument();
     expect(
       screen.queryByText("No API key is required for this provider."),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "find out what model name to use" }),
-    ).toHaveAttribute("href", "https://developers.openai.com/codex/models");
+      screen.getByText(
+        "Sign in to Codex to load the models available to this account.",
+      ),
+    ).toBeInTheDocument();
+    expect(getLlmModels).not.toHaveBeenCalled();
+  });
+
+  it("lists the signed-in Codex models and flags a saved model that is missing", async () => {
+    vi.mocked(getCodexAuthStatus).mockResolvedValueOnce({
+      authenticated: true,
+      username: null,
+      validationMessage: null,
+      flowStatus: "idle",
+      loginInProgress: false,
+      verificationUrl: null,
+      userCode: null,
+      startedAt: null,
+      expiresAt: null,
+      flowMessage: null,
+    });
+    vi.mocked(getLlmModels).mockResolvedValueOnce([
+      "gpt-6-luna",
+      "gpt-6.1-terra",
+    ]);
+    render(
+      <LlmModelConfiguration
+        mode="compact"
+        disabled={false}
+        selectedProvider="codex"
+        provider={textField}
+        baseUrl={textField}
+        apiKey={textField}
+        model={{ ...textField, value: "gpt-5.4-mini" }}
+      />,
+    );
+
+    expect(
+      await screen.findByText(/gpt-5.4-mini.*unavailable for this connection/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "gpt-5.4-mini" }));
+    expect(
+      await screen.findByRole("option", { name: "gpt-6-luna" }),
+    ).toBeInTheDocument();
   });
 
   it("asks Ollama users to choose an installed model instead of using a default", async () => {
