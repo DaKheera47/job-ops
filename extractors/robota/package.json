@@ -1,0 +1,21 @@
+{
+  "name": "robota-extractor",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "Robota.ua extractor - fetches Ukrainian jobs via /zapros listing pages and Camoufox",
+  "main": "src/run.ts",
+  "dependencies": {
+    "browser-utils": "^0.0.1",
+    "job-ops-shared": "^1.0.0",
+    "playwright": "^1.57.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.0"
+  },
+  "scripts": {
+    "check:types": "tsc --noEmit"
+  },
+  "author": "",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}
