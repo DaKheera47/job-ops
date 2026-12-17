@@ -31,6 +31,7 @@ export const LLM_PROVIDER_VALUES = [
   "orcarouter",
   "requesty",
   "api_route",
+  "nodecode",
   "lmstudio",
   "ollama",
   "openai",

@@ -12,6 +12,7 @@ describe("resolveLlmApiKey", () => {
     delete process.env.OPENROUTER_API_KEY;
     delete process.env.ORCAROUTER_API_KEY;
     delete process.env.API_ROUTE_API_KEY;
+    delete process.env.NODECODE_API_KEY;
   });
 
   afterEach(() => {
@@ -126,6 +127,34 @@ describe("resolveLlmApiKey", () => {
         allowEnvironmentCredentials: false,
       }),
     ).toBe("tenant-two-test");
+  });
+
+  it("uses the Nodecode key only when environment credentials are allowed", async () => {
+    process.env.NODECODE_API_KEY = "sk-nc-platform-test";
+    const { resolveLlmApiKey } = await loadResolver();
+    expect(resolveLlmApiKey({ provider: "nodecode" })).toBe(
+      "sk-nc-platform-test",
+    );
+    expect(
+      resolveLlmApiKey({
+        provider: "nodecode",
+        allowEnvironmentCredentials: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveLlmApiKey({
+        provider: "nodecode",
+        storedApiKey: "sk-nc-tenant-one",
+        allowEnvironmentCredentials: false,
+      }),
+    ).toBe("sk-nc-tenant-one");
+    expect(
+      resolveLlmApiKey({
+        provider: "nodecode",
+        storedApiKey: "sk-nc-tenant-two",
+        allowEnvironmentCredentials: false,
+      }),
+    ).toBe("sk-nc-tenant-two");
   });
 
   it("does not fall through to any environment key when disabled", async () => {

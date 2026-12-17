@@ -12,6 +12,13 @@ describe("settingsRegistry helpers", () => {
       "claude-haiku-4-5",
     );
   });
+
+  it("uses Nodecode default model and preserves explicit model choices", () => {
+    expect(getDefaultModelForProvider("nodecode")).toBe("nodecode-cyber-v1");
+    expect(getDefaultModelForProvider("nodecode", "nodecode-custom-chat")).toBe(
+      "nodecode-custom-chat",
+    );
+  });
   describe("searchCities defaults", () => {
     it("defaults to empty when no location env is configured", () => {
       const previousSearchCities = process.env.SEARCH_CITIES;

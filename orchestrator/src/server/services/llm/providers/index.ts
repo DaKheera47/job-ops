@@ -9,6 +9,7 @@ import { geminiCliStrategy } from "./gemini_cli";
 import { glmStrategy } from "./glm";
 import { liteLlmStrategy } from "./litellm";
 import { lmStudioStrategy } from "./lmstudio";
+import { nodecodeStrategy } from "./nodecode";
 import { ollamaStrategy } from "./ollama";
 import { openAiStrategy } from "./openai";
 import { openAiCompatibleStrategy } from "./openai-compatible";
@@ -23,6 +24,7 @@ export const strategies: Record<LlmProvider, ProviderStrategy> = {
   openrouter: openRouterStrategy,
   orcarouter: orcaRouterStrategy,
   requesty: requestyStrategy,
+  nodecode: nodecodeStrategy,
   lmstudio: lmStudioStrategy,
   ollama: ollamaStrategy,
   openai: openAiStrategy,

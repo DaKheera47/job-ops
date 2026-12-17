@@ -6,6 +6,7 @@ import { geminiStrategy } from "./gemini";
 import { glmStrategy } from "./glm";
 import { liteLlmStrategy } from "./litellm";
 import { lmStudioStrategy } from "./lmstudio";
+import { nodecodeStrategy } from "./nodecode";
 import { ollamaStrategy } from "./ollama";
 import { openAiStrategy } from "./openai";
 import { openAiCompatibleStrategy } from "./openai-compatible";
@@ -110,6 +111,18 @@ describe("provider adapters", () => {
           model: "openai/gpt-4o-mini",
         },
         expectedUrl: "https://api.orcarouter.ai/v1/chat/completions",
+        expectedResponseFormat: "json_schema",
+      },
+      {
+        name: "nodecode-json_schema",
+        strategy: nodecodeStrategy,
+        args: {
+          mode: "json_schema" as const,
+          baseUrl: "https://api.nodecode.ai/v1",
+          apiKey: "sk-nc-test",
+          model: "nodecode-cyber-v1",
+        },
+        expectedUrl: "https://api.nodecode.ai/v1/chat/completions",
         expectedResponseFormat: "json_schema",
       },
       {
@@ -264,6 +277,7 @@ describe("provider adapters", () => {
     expect(atlasCloudStrategy.extractText(response)).toBe("ok");
     expect(liteLlmStrategy.extractText(response)).toBe("ok");
     expect(orcaRouterStrategy.extractText(response)).toBe("ok");
+    expect(nodecodeStrategy.extractText(response)).toBe("ok");
     expect(requestyStrategy.extractText(response)).toBe("ok");
     expect(glmStrategy.extractText(response)).toBe("ok");
     expect(lmStudioStrategy.extractText(response)).toBe("ok");

@@ -337,6 +337,12 @@ async function imageInputCapabilityReason(
       : `The selected Claude model (${input.model}) is not recognized as image-capable.`;
   }
 
+  if (provider === "nodecode") {
+    return model.startsWith("nodecode-cyber")
+      ? null
+      : `The selected Nodecode model (${input.model}) is not recognized as image-capable.`;
+  }
+
   if (
     provider === "atlascloud" ||
     provider === "litellm" ||

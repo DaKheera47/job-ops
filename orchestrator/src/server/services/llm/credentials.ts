@@ -67,6 +67,10 @@ export function resolveLlmApiKey(options: {
     return toStringOrNull(getOriginalEnvValue("API_ROUTE_API_KEY"));
   }
 
+  if (provider === "nodecode") {
+    return toStringOrNull(getOriginalEnvValue("NODECODE_API_KEY"));
+  }
+
   if (
     provider === "orcarouter" &&
     toStringOrNull(getOriginalEnvValue("ORCAROUTER_API_KEY"))

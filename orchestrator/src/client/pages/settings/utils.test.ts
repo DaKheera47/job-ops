@@ -15,6 +15,17 @@ describe("settings utils", () => {
     expect(supportsLlmModelSuggestions("api_route")).toBe(true);
     expect(normalizeLlmProvider("api-route")).toBe("api_route");
   });
+
+  it("offers Nodecode with authenticated model discovery", () => {
+    const config = getLlmProviderConfig("nodecode");
+    expect(config.label).toBe("Nodecode");
+    expect(config.showApiKey).toBe(true);
+    expect(config.requiresApiKey).toBe(true);
+    expect(config.showBaseUrl).toBe(false);
+    expect(config.keyHelperHref).toBe("https://nodecode.ai/account/keys");
+    expect(supportsLlmModelSuggestions("nodecode")).toBe(true);
+    expect(normalizeLlmProvider("nodecode")).toBe("nodecode");
+  });
   it("treats openai-compatible as a dedicated configurable provider", () => {
     const config = getLlmProviderConfig("openai_compatible");
 
