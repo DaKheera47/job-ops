@@ -52,6 +52,7 @@ vi.mock("@server/pipeline/index", () => {
     getPendingChallenges: vi.fn(() => []),
     beginPipelineChallengeSolve: vi.fn(() => null),
     skipPipelineChallengeSearch: vi.fn(() => ({ status: "not_found" })),
+    cancelPipelineChallengeSource: vi.fn(() => ({ status: "not_found" })),
     resolvePipelineChallenge: vi.fn(() => ({ resolved: false, remaining: 0 })),
     subscribeToProgress: vi.fn((listener: (data: unknown) => void) => {
       listener(progress);

@@ -18,6 +18,7 @@ import {
 } from "@server/extractors/registry";
 import {
   beginPipelineChallengeSolve,
+  cancelPipelineChallengeSource,
   getPendingChallenges,
   getPipelineStatus,
   getProgress,
@@ -840,10 +841,22 @@ pipelineRouter.post("/solve-challenge", async (req: Request, res: Response) => {
     // source of truth — prevents solving a different URL than the one that
     // actually triggered the challenge.
     const challengeUrl = match.url;
-    finishSolve = beginPipelineChallengeSolve(body.extractorId);
+    const solveAbort = new AbortController();
+    finishSolve = beginPipelineChallengeSolve(body.extractorId, solveAbort);
     if (!finishSolve) {
       return fail(res, conflict("Challenge solve already in progress"));
     }
+
+    const respondCancelled = () => {
+      logger.info(
+        "Challenge solve cancelled because the source was cancelled",
+        {
+          route: "/api/pipeline/solve-challenge",
+          extractorId: body.extractorId,
+        },
+      );
+      return ok(res, { status: "cancelled", extractorId: body.extractorId });
+    };
 
     logger.info("Launching challenge solver", {
       route: "/api/pipeline/solve-challenge",
@@ -859,6 +872,9 @@ pipelineRouter.post("/solve-challenge", async (req: Request, res: Response) => {
     // A top-level import would slow down every server startup even though
     // most pipeline runs never hit a challenge.
     await ensureChallengeViewer();
+    if (solveAbort.signal.aborted) {
+      return respondCancelled();
+    }
 
     const scopeKey = getPrivateDataScope().scopeKey;
     let result: Awaited<
@@ -868,6 +884,10 @@ pipelineRouter.post("/solve-challenge", async (req: Request, res: Response) => {
       try {
         let challenged = hasHiringCafeBrowserChallenge(scopeKey, challengeUrl);
         if (!challenged) {
+          if (solveAbort.signal.aborted) {
+            await closeHiringCafeBrowser(scopeKey);
+            return respondCancelled();
+          }
           const page = await readHiringCafeBrowserPage(
             scopeKey,
             storageDir,
@@ -884,13 +904,20 @@ pipelineRouter.post("/solve-challenge", async (req: Request, res: Response) => {
             conflict("Challenge viewer is busy with another workspace"),
           );
         }
-        const outcome = challenged
-          ? await waitForHiringCafeBrowserChallenge(
-              scopeKey,
-              challengeUrl,
-              5 * 60 * 1000,
-            )
-          : "clear";
+        let outcome: "clear" | "timeout";
+        if (!challenged) {
+          outcome = "clear";
+        } else {
+          if (solveAbort.signal.aborted) {
+            await closeHiringCafeBrowser(scopeKey);
+            return respondCancelled();
+          }
+          outcome = await waitForHiringCafeBrowserChallenge(
+            scopeKey,
+            challengeUrl,
+            5 * 60 * 1000,
+          );
+        }
         result =
           outcome === "clear"
             ? { status: "solved", cookiesSaved: 0 }
@@ -912,7 +939,17 @@ pipelineRouter.post("/solve-challenge", async (req: Request, res: Response) => {
       }
     } else {
       const { solveChallenge } = await import("browser-utils");
-      result = await solveChallenge(challengeUrl, body.extractorId, storageDir);
+      result = await solveChallenge(
+        challengeUrl,
+        body.extractorId,
+        storageDir,
+        5 * 60 * 1000,
+        solveAbort.signal,
+      );
+    }
+
+    if (solveAbort.signal.aborted) {
+      return respondCancelled();
     }
 
     if (result.status === "solved") {
@@ -946,7 +983,14 @@ pipelineRouter.post("/solve-challenge", async (req: Request, res: Response) => {
           ),
         );
       } else {
-        fail(res, serviceUnavailable(`Solver error: ${result.message}`));
+        fail(
+          res,
+          serviceUnavailable(
+            result.status === "cancelled"
+              ? "Challenge solve cancelled"
+              : `Solver error: ${result.message}`,
+          ),
+        );
       }
     }
   } catch (error) {
@@ -992,6 +1036,46 @@ pipelineRouter.post(
         challengesRemaining: result.remaining,
       });
       ok(res, result);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return fail(res, badRequest(error.message, error.flatten()));
+      }
+      fail(
+        res,
+        new AppError({
+          status: 500,
+          code: "INTERNAL_ERROR",
+          message: error instanceof Error ? error.message : "Unknown error",
+        }),
+      );
+    }
+  },
+);
+
+pipelineRouter.post(
+  "/cancel-challenge-source",
+  async (req: Request, res: Response) => {
+    try {
+      const body = solveChallengeSchema.parse(req.body);
+      const result = cancelPipelineChallengeSource(body.extractorId);
+      if (result.status === "not_found") {
+        return fail(res, notFound("No pending challenge for this extractor"));
+      }
+      if (body.extractorId === "hiringcafe") {
+        await closeHiringCafeBrowser(getPrivateDataScope().scopeKey);
+      }
+      logger.info("Cancelled challenged source", {
+        route: "/api/pipeline/cancel-challenge-source",
+        extractorId: body.extractorId,
+        challengesRemaining: result.remaining,
+        wasSolving: result.wasSolving,
+      });
+      ok(res, {
+        status: "cancelled",
+        extractorId: body.extractorId,
+        remaining: result.remaining,
+        wasSolving: result.wasSolving,
+      });
     } catch (error) {
       if (error instanceof z.ZodError) {
         return fail(res, badRequest(error.message, error.flatten()));

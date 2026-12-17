@@ -460,4 +460,142 @@ describe.sequential("pipeline challenge handling", () => {
       discoveredJobs: [partialJob],
     });
   });
+
+  it("drops a cancelled source without retrying it and imports jobs found so far", async () => {
+    const pipeline = await import("./orchestrator");
+    const pipelineRepo = await import("../repositories/pipeline");
+    const steps = await import("./steps");
+    const job = {
+      source: "gradcracker",
+      sourceJobId: "g-1",
+      title: "Engineer",
+      employer: "Acme",
+      jobUrl: "https://www.gradcracker.com/job/g-1",
+    };
+    vi.mocked(steps.discoverJobsStep)
+      .mockReset()
+      .mockResolvedValueOnce({
+        discoveredJobs: [job],
+        sourceErrors: [],
+        pendingChallenges: [challenge],
+      });
+
+    const runPromise = pipeline.runPipeline({ sources: ["gradcracker"] });
+    await vi.waitFor(() => {
+      expect(pipeline.getPendingChallenges()).toHaveLength(1);
+    });
+
+    expect(pipeline.cancelPipelineChallengeSource("gradcracker")).toEqual({
+      status: "cancelled",
+      remaining: 0,
+      wasSolving: false,
+    });
+
+    const result = await runPromise;
+    expect(result).toMatchObject({ success: true, jobsDiscovered: 1 });
+    expect(vi.mocked(steps.discoverJobsStep)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(steps.importJobsStep)).toHaveBeenCalledWith({
+      discoveredJobs: [job],
+    });
+    expect(vi.mocked(pipelineRepo.updatePipelineRun)).toHaveBeenCalledWith(
+      "run-challenge-1",
+      expect.objectContaining({
+        resultSummary: expect.objectContaining({
+          sourceErrors: expect.arrayContaining([
+            "Gradcracker: cancelled during browser check",
+          ]),
+        }),
+      }),
+    );
+  });
+
+  it("keeps waiting on other challenges and retries only the remaining source", async () => {
+    const pipeline = await import("./orchestrator");
+    const steps = await import("./steps");
+    const otherChallenge = {
+      extractorId: "hiringcafe",
+      extractorName: "Hiring Cafe",
+      url: "https://hiringcafe.com/job/req-1",
+      sources: ["hiringcafe" as const],
+    };
+    vi.mocked(steps.discoverJobsStep)
+      .mockReset()
+      .mockResolvedValueOnce({
+        discoveredJobs: [],
+        sourceErrors: [],
+        pendingChallenges: [challenge, otherChallenge],
+      })
+      .mockResolvedValueOnce({
+        discoveredJobs: [],
+        sourceErrors: [],
+        pendingChallenges: [],
+      });
+
+    const runPromise = pipeline.runPipeline({
+      sources: ["gradcracker", "hiringcafe"],
+    });
+    await vi.waitFor(() => {
+      expect(pipeline.getPendingChallenges()).toHaveLength(2);
+    });
+
+    expect(pipeline.cancelPipelineChallengeSource("gradcracker")).toEqual({
+      status: "cancelled",
+      remaining: 1,
+      wasSolving: false,
+    });
+    expect(pipeline.getPendingChallenges()).toHaveLength(1);
+
+    pipeline.resolvePipelineChallenge("hiringcafe");
+    await runPromise;
+
+    expect(vi.mocked(steps.discoverJobsStep)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(steps.discoverJobsStep)).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        mergedConfig: expect.objectContaining({ sources: ["hiringcafe"] }),
+        retryChallengeUrls: { hiringcafe: otherChallenge.url },
+      }),
+    );
+  });
+
+  it("aborts an in-flight solve when the source is cancelled", async () => {
+    const pipeline = await import("./orchestrator");
+    const steps = await import("./steps");
+    vi.mocked(steps.discoverJobsStep)
+      .mockReset()
+      .mockResolvedValueOnce({
+        discoveredJobs: [],
+        sourceErrors: [],
+        pendingChallenges: [challenge],
+      });
+
+    const runPromise = pipeline.runPipeline({ sources: ["gradcracker"] });
+    await vi.waitFor(() => {
+      expect(pipeline.getPendingChallenges()).toHaveLength(1);
+    });
+
+    const abortController = new AbortController();
+    const finishSolve = pipeline.beginPipelineChallengeSolve(
+      "gradcracker",
+      abortController,
+    );
+    expect(finishSolve).toBeTypeOf("function");
+
+    expect(pipeline.cancelPipelineChallengeSource("gradcracker")).toEqual({
+      status: "cancelled",
+      remaining: 0,
+      wasSolving: true,
+    });
+    expect(abortController.signal.aborted).toBe(true);
+
+    finishSolve?.();
+    await runPromise;
+  });
+
+  it("returns not_found when no challenge is pending", async () => {
+    const pipeline = await import("./orchestrator");
+    expect(pipeline.cancelPipelineChallengeSource("gradcracker")).toEqual({
+      status: "not_found",
+    });
+  });
 });

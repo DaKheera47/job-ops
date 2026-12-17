@@ -309,8 +309,25 @@ function hasJobDescription(raw: HiringCafeRawJob): boolean {
   return Boolean(toStringOrNull(jobInformation?.description));
 }
 
+function resolveHiringCafeApplyUrl(rawUrl: unknown): string | null {
+  const trimmed = toStringOrNull(rawUrl);
+  if (!trimmed) return null;
+
+  try {
+    const resolved = new URL(trimmed, BASE_URL);
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
+      return null;
+    }
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
 function getHiringCafeDedupeKey(raw: HiringCafeRawJob): string | null {
-  return getHiringCafeSourceJobId(raw) ?? toStringOrNull(raw.apply_url);
+  return (
+    getHiringCafeSourceJobId(raw) ?? resolveHiringCafeApplyUrl(raw.apply_url)
+  );
 }
 
 function mapHiringCafeJob(raw: HiringCafeRawJob): CreateJobInput | null {
@@ -321,7 +338,7 @@ function mapHiringCafeJob(raw: HiringCafeRawJob): CreateJobInput | null {
 
   const sourceJobId = getHiringCafeSourceJobId(raw);
 
-  const jobUrl = toStringOrNull(raw.apply_url);
+  const jobUrl = resolveHiringCafeApplyUrl(raw.apply_url);
   if (!jobUrl) return null;
 
   const title =
