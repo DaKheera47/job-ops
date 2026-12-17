@@ -1,0 +1,16 @@
+{
+  "name": "cerulean-extractor",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "Search luxury jobs through the Cerulean API",
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.0"
+  },
+  "scripts": {
+    "check:types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.3.6"
+  }
+}
