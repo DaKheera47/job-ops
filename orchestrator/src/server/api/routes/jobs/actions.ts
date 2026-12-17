@@ -28,10 +28,13 @@ jobsActionsRouter.post("/actions", async (req: Request, res: Response) => {
     const dedupedJobIds = Array.from(new Set(parsed.jobIds));
     const forceMoveToReady =
       parsed.action === "move_to_ready" ? parsed.options?.force : undefined;
-    const executionOptions = buildJobActionExecutionOptions(parsed.action, {
-      forceMoveToReady,
-      requestOrigin: resolveRequestOrigin(req),
-    });
+    const executionOptions = await buildJobActionExecutionOptions(
+      parsed.action,
+      {
+        forceMoveToReady,
+        requestOrigin: resolveRequestOrigin(req),
+      },
+    );
 
     const rawResults = await asyncPool({
       items: dedupedJobIds,
@@ -113,7 +116,7 @@ jobsActionsRouter.post(
     const action = parsed.data.action;
     const forceMoveToReady =
       action === "move_to_ready" ? parsed.data.options?.force : undefined;
-    const executionOptions = buildJobActionExecutionOptions(action, {
+    const executionOptions = await buildJobActionExecutionOptions(action, {
       forceMoveToReady,
       requestOrigin: resolveRequestOrigin(req),
     });
@@ -291,10 +294,14 @@ jobsActionsRouter.post(
 jobsActionsRouter.post("/:id/process", async (req: Request, res: Response) => {
   const forceRaw = req.query.force as string | undefined;
   const force = forceRaw === "1" || forceRaw === "true";
-  const result = await executeJobActionForJob("move_to_ready", req.params.id, {
-    forceMoveToReady: force,
-    requestOrigin: resolveRequestOrigin(req),
-  });
+  const result = await executeJobActionForJob(
+    "move_to_ready",
+    req.params.id,
+    await buildJobActionExecutionOptions("move_to_ready", {
+      forceMoveToReady: force,
+      requestOrigin: resolveRequestOrigin(req),
+    }),
+  );
   if (!result.ok) return fail(res, mapJobActionFailure(result));
   ok(res, await hydrateJobPdfFreshness(result.job));
 });
@@ -309,7 +316,7 @@ jobsActionsRouter.post("/:id/rescore", async (req: Request, res: Response) => {
   const result = await executeJobActionForJob(
     "rescore",
     req.params.id,
-    buildJobActionExecutionOptions("rescore"),
+    await buildJobActionExecutionOptions("rescore"),
   );
   if (!result.ok) return fail(res, mapJobActionFailure(result));
   ok(res, await hydrateJobPdfFreshness(result.job));

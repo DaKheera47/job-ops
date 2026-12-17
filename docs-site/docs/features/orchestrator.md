@@ -23,7 +23,7 @@ Job states:
 
 - `discovered`: found by crawler/import, not tailored yet
 - `processing`: tailoring and/or PDF generation in progress
-- `ready`: tailored PDF generated and ready to apply
+- `ready`: reviewed and ready to apply; a tailored PDF can be generated separately
 - `applied`: marked as applied
 - `skipped`: explicitly excluded from active queue
 - `expired`: deadline passed
@@ -55,9 +55,8 @@ See [Find jobs](/docs/next/features/pipeline-run) for the search review flow.
 
 1. Manual flow:
    1. Job starts in `discovered`.
-   2. Open the job and choose Tailor.
-   3. Edit JD/tailored fields/project picks.
-   4. Click **Finalize & Move to Ready**.
+   2. Move the job to `ready`; the **Generate a tailored resume when moving jobs to Ready** setting controls whether this automatically tailors content and generates a PDF.
+   3. Use Ghostwriter when you want AI-generated content, and generate or upload a PDF from the job page only if needed.
 2. Auto flow:
    1. Pipeline scores discovered jobs.
    2. Top jobs above threshold are auto-processed.
@@ -178,8 +177,8 @@ PDF generation uses:
 
 Common paths:
 
-- Discovered to finalization: `POST /api/jobs/actions` with `{ "action": "move_to_ready", "jobIds": ["<jobId>"] }`
-- Ready regeneration: `POST /api/jobs/:id/generate-pdf`
+- Move discovered jobs to Ready: `POST /api/jobs/actions` with `{ "action": "move_to_ready", "jobIds": ["<jobId>"] }`. Automatic AI tailoring and PDF generation follow the **Generate a tailored resume when moving jobs to Ready** setting.
+- Generate or regenerate a tailored PDF on demand: `POST /api/jobs/:id/generate-pdf`
 
 ### Regenerating PDFs after edits (copy-pasteable examples)
 

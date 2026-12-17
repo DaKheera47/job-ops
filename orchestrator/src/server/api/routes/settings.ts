@@ -94,6 +94,9 @@ const NON_ADMIN_SEARCH_SETTING_KEYS = new Set<keyof UpdateSettingsInput>([
   "searchCities",
   "jobspyLocation",
 ]);
+const NON_ADMIN_USER_PREFERENCE_SETTING_KEYS = new Set<
+  keyof UpdateSettingsInput
+>(["autoTailorOnMoveToReady"]);
 
 function requireSystemAdmin(res: Response): boolean {
   if (getJobOpsAppConfig().appMode === "hosted" || isSystemAdmin()) return true;
@@ -108,9 +111,13 @@ function requireSystemAdminOrSearchSettings(
   if (
     getJobOpsAppConfig().appMode === "hosted" ||
     isSystemAdmin() ||
-    Object.keys(input).every((key) =>
-      NON_ADMIN_SEARCH_SETTING_KEYS.has(key as keyof UpdateSettingsInput),
-    )
+    Object.keys(input).every((key) => {
+      const settingKey = key as keyof UpdateSettingsInput;
+      return (
+        NON_ADMIN_SEARCH_SETTING_KEYS.has(settingKey) ||
+        NON_ADMIN_USER_PREFERENCE_SETTING_KEYS.has(settingKey)
+      );
+    })
   ) {
     return true;
   }
