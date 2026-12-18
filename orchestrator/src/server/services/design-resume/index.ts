@@ -129,6 +129,134 @@ function formatValidationMessage(prefix: string, error: unknown): string {
   return `${prefix} ${detail}`;
 }
 
+const URL_SCHEME_LABEL_PATTERN = /^https?:\/\/[^/\s]+/i;
+const BARE_DOMAIN_LABEL_PATTERN =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})(?::\d{1,5})?(?:[/?#][^\s]*)?$/i;
+
+function normalizeWebsiteComparisonValue(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .replace(/\/+$/, "");
+}
+
+function isUrlLikeWebsiteLabel(label: string): boolean {
+  const trimmed = label.trim();
+  if (!trimmed || /\s/.test(trimmed)) {
+    return false;
+  }
+  return (
+    URL_SCHEME_LABEL_PATTERN.test(trimmed) ||
+    BARE_DOMAIN_LABEL_PATTERN.test(trimmed)
+  );
+}
+
+function getBasicsWebsite(document: DesignResumeJson): {
+  basics: Record<string, unknown>;
+  website: Record<string, unknown>;
+  url: string;
+  label: string;
+} | null {
+  const basics = asRecord(document.basics);
+  const website = asRecord(basics?.website);
+  if (!basics || !website) {
+    return null;
+  }
+
+  return {
+    basics,
+    website,
+    url: toText(website.url),
+    label: toText(website.label),
+  };
+}
+
+function withBasicsWebsiteLabel(
+  document: DesignResumeJson,
+  label: string,
+): DesignResumeJson {
+  const current = getBasicsWebsite(document);
+  if (!current || current.label === label) {
+    return document;
+  }
+
+  return {
+    ...document,
+    basics: {
+      ...current.basics,
+      website: {
+        ...current.website,
+        label,
+      },
+    } as DesignResumeJson["basics"],
+  };
+}
+
+function repairStaleBasicsWebsiteLabel(
+  document: DesignResumeJson,
+): DesignResumeJson {
+  const current = getBasicsWebsite(document);
+  if (!current) {
+    return document;
+  }
+
+  const normalizedUrl = normalizeWebsiteComparisonValue(current.url);
+  const normalizedLabel = normalizeWebsiteComparisonValue(current.label);
+  if (
+    !normalizedUrl ||
+    !normalizedLabel ||
+    !isUrlLikeWebsiteLabel(current.label) ||
+    normalizedLabel === normalizedUrl
+  ) {
+    return document;
+  }
+
+  return withBasicsWebsiteLabel(document, current.url);
+}
+
+function reconcileBasicsWebsiteLabelOnUpdate(
+  previousDocument: DesignResumeJson,
+  nextDocument: DesignResumeJson,
+  options?: { explicitLabelPatch?: boolean },
+): DesignResumeJson {
+  if (options?.explicitLabelPatch) {
+    return nextDocument;
+  }
+
+  const previous = getBasicsWebsite(previousDocument);
+  const next = getBasicsWebsite(nextDocument);
+  if (!next) {
+    return nextDocument;
+  }
+
+  if (previous) {
+    const urlChanged = next.url !== previous.url;
+    const labelUnchanged = next.label === previous.label;
+
+    if (urlChanged && labelUnchanged && previous.label.trim().length > 0) {
+      const normalizedPreviousUrl = normalizeWebsiteComparisonValue(
+        previous.url,
+      );
+      const normalizedPreviousLabel = normalizeWebsiteComparisonValue(
+        previous.label,
+      );
+      const previousLabelMirroredUrl =
+        normalizedPreviousUrl.length > 0 &&
+        normalizedPreviousLabel === normalizedPreviousUrl;
+
+      if (previousLabelMirroredUrl || isUrlLikeWebsiteLabel(previous.label)) {
+        return withBasicsWebsiteLabel(nextDocument, next.url);
+      }
+
+      return nextDocument;
+    }
+  }
+
+  return repairStaleBasicsWebsiteLabel(nextDocument);
+}
+
 function validateIncomingDesignResumeDocument(
   input: unknown,
 ): DesignResumeJson {
@@ -142,7 +270,7 @@ function validateIncomingDesignResumeDocument(
 function validateStoredDesignResumeDocument(input: unknown): DesignResumeJson {
   const parsed = safeParseV5ResumeData(input);
   if (parsed.success) {
-    return parsed.data as DesignResumeJson;
+    return repairStaleBasicsWebsiteLabel(parsed.data as DesignResumeJson);
   }
   throw badRequest(LEGACY_REIMPORT_MESSAGE);
 }
@@ -658,6 +786,24 @@ function applyPatchOperation(
   }
 }
 
+function patchesBasicsWebsiteLabel(operations?: JsonPatchOperation[]): boolean {
+  if (!operations || operations.length === 0) {
+    return false;
+  }
+
+  return operations.some((operation) => {
+    if (operation.op === "test") {
+      return false;
+    }
+    return (
+      operation.path === "/basics/website/label" ||
+      operation.path === "/basics/website" ||
+      operation.path === "/basics" ||
+      operation.path === ""
+    );
+  });
+}
+
 function validatePatchedDocument(
   document: Record<string, unknown>,
 ): DesignResumeJson {
@@ -714,10 +860,11 @@ export async function replaceCurrentDesignResumeDocument(input: {
 }): Promise<DesignResumeDocument> {
   const existingDocument = await getCurrentDesignResumeOrNullOnLegacy();
   const importedAt = input.importedAt ?? new Date().toISOString();
+  const resumeJson = repairStaleBasicsWebsiteLabel(input.resumeJson);
   const saved = await designResumeRepo.upsertDesignResumeDocument({
     id: existingDocument?.id ?? buildTenantScopedDesignResumeDocumentId(),
-    title: buildDocumentTitle(input.resumeJson),
-    resumeJson: input.resumeJson,
+    title: buildDocumentTitle(resumeJson),
+    resumeJson,
     revision: 1,
     sourceResumeId: input.sourceResumeId,
     sourceMode: input.sourceMode,
@@ -871,6 +1018,7 @@ export async function updateCurrentDesignResume(
   }
 
   let nextDocument: DesignResumeJson;
+  let explicitLabelPatch = false;
   if (input.document) {
     nextDocument = validatePatchedDocument(
       structuredClone(input.document) as Record<string, unknown>,
@@ -884,11 +1032,18 @@ export async function updateCurrentDesignResume(
       nextDocumentRecord = applyPatchOperation(nextDocumentRecord, operation);
     }
     nextDocument = validatePatchedDocument(nextDocumentRecord);
+    explicitLabelPatch = patchesBasicsWebsiteLabel(input.operations);
   } else {
     throw badRequest(
       "Resume Studio update requires a document or patch operations.",
     );
   }
+
+  nextDocument = reconcileBasicsWebsiteLabelOnUpdate(
+    current.resumeJson,
+    nextDocument,
+    { explicitLabelPatch },
+  );
 
   const now = new Date().toISOString();
   const saved = await designResumeRepo.upsertDesignResumeDocument({

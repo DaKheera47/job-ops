@@ -74,6 +74,7 @@ import { getConfiguredRxResumeBaseResumeId } from "@server/services/rxresume/bas
 import { getPrivateDataScope } from "@server/tenancy/private-scope";
 import {
   deleteDesignResumePicture,
+  exportDesignResume,
   getCurrentDesignResume,
   getCurrentDesignResumeOrNullOnLegacy,
   importDesignResumeFromReactiveResume,
@@ -83,6 +84,7 @@ import {
   uploadDesignResumePicture,
   uploadDesignResumePictureFile,
 } from "./design-resume";
+import { buildResumeRenderDocument } from "./resume-renderer/document";
 
 function makeDocumentRow(overrides?: Partial<Record<string, unknown>>) {
   const defaultResume = buildDefaultReactiveResumeDocument();
@@ -570,6 +572,468 @@ describe("design resume service", () => {
         }
       ).hidden,
     ).toBe(true);
+  });
+
+  it("reconciles a stale URL-mirroring basics.website.label when the website URL changes and exports/renders the new URL", async () => {
+    const serverStoredResumeJson = makeValidResumeJson({
+      basics: {
+        ...(buildDefaultReactiveResumeDocument().basics as Record<
+          string,
+          unknown
+        >),
+        name: "John Doe",
+        website: {
+          url: "www.johndoe.dev",
+          label: "www.johndoe.dev",
+        },
+      },
+    });
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({
+        revision: 2,
+        resumeJson: serverStoredResumeJson,
+      }),
+    );
+
+    const updated = await updateCurrentDesignResume({
+      baseRevision: 2,
+      document: {
+        ...serverStoredResumeJson,
+        basics: {
+          ...serverStoredResumeJson.basics,
+          website: {
+            url: "www.johndoe.uk",
+            label: "www.johndoe.dev",
+          },
+        },
+      },
+    });
+
+    expect(updated.resumeJson.basics.website).toEqual({
+      url: "www.johndoe.uk",
+      label: "www.johndoe.uk",
+    });
+    expect(repo.upsertDesignResumeDocument).toHaveBeenCalledWith(
+      expect.objectContaining({
+        revision: 3,
+        resumeJson: expect.objectContaining({
+          basics: expect.objectContaining({
+            website: {
+              url: "www.johndoe.uk",
+              label: "www.johndoe.uk",
+            },
+          }),
+        }),
+      }),
+    );
+
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({
+        revision: 3,
+        resumeJson: updated.resumeJson,
+      }),
+    );
+    const exported = await exportDesignResume();
+    expect(exported.document.basics.website).toEqual({
+      url: "www.johndoe.uk",
+      label: "www.johndoe.uk",
+    });
+
+    const renderDoc = buildResumeRenderDocument(
+      exported.document as unknown as Record<string, unknown>,
+    );
+    expect(renderDoc.contactItems).toContainEqual({
+      kind: "website",
+      text: "www.johndoe.uk",
+      url: "www.johndoe.uk",
+    });
+  });
+
+  it("repairs an already-stored stale URL-like basics.website.label on read and export", async () => {
+    const resumeJson = makeValidResumeJson({
+      basics: {
+        ...(buildDefaultReactiveResumeDocument().basics as Record<
+          string,
+          unknown
+        >),
+        name: "John Doe",
+        website: {
+          url: "www.johndoe.uk",
+          label: "www.johndoe.dev",
+        },
+      },
+    });
+    repo.getLatestDesignResumeDocument.mockResolvedValue(
+      makeDocumentRow({ resumeJson }),
+    );
+
+    const result = await getCurrentDesignResume();
+    if (!result) {
+      throw new Error("Expected stored design resume document");
+    }
+    expect(result.resumeJson.basics.website).toEqual({
+      url: "www.johndoe.uk",
+      label: "www.johndoe.uk",
+    });
+
+    const exported = await exportDesignResume();
+    expect(exported.document.basics.website).toEqual({
+      url: "www.johndoe.uk",
+      label: "www.johndoe.uk",
+    });
+  });
+
+  it("preserves custom website labels across import, read, export, URL updates, and unrelated edits", async () => {
+    for (const customCase of [
+      { url: "https://johndoe.dev", label: "Portfolio" },
+      { url: "https://demo.jobops.local", label: "jobops demo" },
+      { url: "https://johndoe.dev", label: "Personal Site" },
+    ]) {
+      repo.getLatestDesignResumeDocument.mockResolvedValueOnce(null);
+      const initialResumeJson = makeValidResumeJson({
+        basics: {
+          ...(buildDefaultReactiveResumeDocument().basics as Record<
+            string,
+            unknown
+          >),
+          name: "John Doe",
+          website: customCase,
+        },
+      });
+
+      const imported = await replaceCurrentDesignResumeDocument({
+        importedAt: "2026-04-11T00:00:00.000Z",
+        resumeJson: initialResumeJson,
+        sourceResumeId: null,
+        sourceMode: "v5",
+      });
+      expect(imported.resumeJson.basics.website).toEqual(customCase);
+
+      repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+        makeDocumentRow({ revision: 1, resumeJson: imported.resumeJson }),
+      );
+      const readBack = await getCurrentDesignResume();
+      expect(readBack?.resumeJson.basics.website).toEqual(customCase);
+
+      repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+        makeDocumentRow({ revision: 1, resumeJson: imported.resumeJson }),
+      );
+      const exported = await exportDesignResume();
+      expect(exported.document.basics.website).toEqual(customCase);
+
+      repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+        makeDocumentRow({ revision: 1, resumeJson: imported.resumeJson }),
+      );
+      const afterUrlUpdate = await updateCurrentDesignResume({
+        baseRevision: 1,
+        document: {
+          ...imported.resumeJson,
+          basics: {
+            ...imported.resumeJson.basics,
+            website: {
+              url: "https://johndoe.uk",
+              label: customCase.label,
+            },
+          },
+        },
+      });
+      expect(afterUrlUpdate.resumeJson.basics.website).toEqual({
+        url: "https://johndoe.uk",
+        label: customCase.label,
+      });
+
+      repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+        makeDocumentRow({ revision: 2, resumeJson: afterUrlUpdate.resumeJson }),
+      );
+      const afterUnrelatedUpdate = await updateCurrentDesignResume({
+        baseRevision: 2,
+        document: {
+          ...afterUrlUpdate.resumeJson,
+          basics: {
+            ...afterUrlUpdate.resumeJson.basics,
+            headline: "Staff Engineer",
+          },
+        },
+      });
+      expect(afterUnrelatedUpdate.resumeJson.basics.website).toEqual({
+        url: "https://johndoe.uk",
+        label: customCase.label,
+      });
+
+      const renderDoc = buildResumeRenderDocument(
+        afterUnrelatedUpdate.resumeJson as unknown as Record<string, unknown>,
+      );
+      expect(renderDoc.contactItems).toContainEqual({
+        kind: "website",
+        text: customCase.label,
+        url: "https://johndoe.uk",
+      });
+    }
+  });
+
+  it("persists explicit JSON Patch updates to basics.website.label and basics.website across hydrate and read", async () => {
+    const initialResumeJson = makeValidResumeJson({
+      basics: {
+        ...(buildDefaultReactiveResumeDocument().basics as Record<
+          string,
+          unknown
+        >),
+        name: "John Doe",
+        website: {
+          url: "https://www.johndoe.dev",
+          label: "www.johndoe.dev",
+        },
+      },
+    });
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({ revision: 1, resumeJson: initialResumeJson }),
+    );
+
+    const patchedLabel = await updateCurrentDesignResume({
+      baseRevision: 1,
+      operations: [
+        {
+          op: "replace",
+          path: "/basics/website/label",
+          value: "Portfolio",
+        },
+      ],
+    });
+    expect(patchedLabel.resumeJson.basics.website).toEqual({
+      url: "https://www.johndoe.dev",
+      label: "Portfolio",
+    });
+
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({ revision: 2, resumeJson: patchedLabel.resumeJson }),
+    );
+    const readAfterLabelPatch = await getCurrentDesignResume();
+    expect(readAfterLabelPatch?.resumeJson.basics.website).toEqual({
+      url: "https://www.johndoe.dev",
+      label: "Portfolio",
+    });
+
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({ revision: 2, resumeJson: patchedLabel.resumeJson }),
+    );
+    const patchedWebsite = await updateCurrentDesignResume({
+      baseRevision: 2,
+      operations: [
+        {
+          op: "replace",
+          path: "/basics/website",
+          value: {
+            url: "https://www.johndoe.uk",
+            label: "johndoe.uk",
+          },
+        },
+      ],
+    });
+    expect(patchedWebsite.resumeJson.basics.website).toEqual({
+      url: "https://www.johndoe.uk",
+      label: "johndoe.uk",
+    });
+
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({ revision: 3, resumeJson: patchedWebsite.resumeJson }),
+    );
+    const readAfterWebsitePatch = await getCurrentDesignResume();
+    expect(readAfterWebsitePatch?.resumeJson.basics.website).toEqual({
+      url: "https://www.johndoe.uk",
+      label: "johndoe.uk",
+    });
+  });
+
+  it("reconciles stale URL labels on JSON Patch URL edits even with test or copy-from ops while preserving custom labels", async () => {
+    const urlLabelResume = makeValidResumeJson({
+      basics: {
+        ...(buildDefaultReactiveResumeDocument().basics as Record<
+          string,
+          unknown
+        >),
+        name: "John Doe",
+        website: {
+          url: "https://www.johndoe.dev/",
+          label: "johndoe.dev",
+        },
+      },
+    });
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({ revision: 1, resumeJson: urlLabelResume }),
+    );
+
+    const updatedUrlLabel = await updateCurrentDesignResume({
+      baseRevision: 1,
+      operations: [
+        {
+          op: "test",
+          path: "/basics/website/label",
+          value: "johndoe.dev",
+        },
+        {
+          op: "copy",
+          from: "/basics/website/label",
+          path: "/basics/headline",
+        },
+        {
+          op: "replace",
+          path: "/basics/website/url",
+          value: "https://www.johndoe.uk",
+        },
+      ],
+    });
+    expect(updatedUrlLabel.resumeJson.basics.website).toEqual({
+      url: "https://www.johndoe.uk",
+      label: "https://www.johndoe.uk",
+    });
+
+    const customLabelResume = makeValidResumeJson({
+      basics: {
+        ...(buildDefaultReactiveResumeDocument().basics as Record<
+          string,
+          unknown
+        >),
+        name: "John Doe",
+        website: {
+          url: "https://www.johndoe.dev",
+          label: "Portfolio",
+        },
+      },
+    });
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({ revision: 1, resumeJson: customLabelResume }),
+    );
+
+    const updatedCustomLabel = await updateCurrentDesignResume({
+      baseRevision: 1,
+      operations: [
+        {
+          op: "replace",
+          path: "/basics/website/url",
+          value: "https://www.johndoe.uk",
+        },
+      ],
+    });
+    expect(updatedCustomLabel.resumeJson.basics.website).toEqual({
+      url: "https://www.johndoe.uk",
+      label: "Portfolio",
+    });
+  });
+
+  it("keeps empty website labels empty and clears only URL-mirroring labels when the URL is cleared", async () => {
+    const emptyLabelResume = makeValidResumeJson({
+      basics: {
+        ...(buildDefaultReactiveResumeDocument().basics as Record<
+          string,
+          unknown
+        >),
+        name: "John Doe",
+        website: {
+          url: "https://www.johndoe.dev",
+          label: "",
+        },
+      },
+    });
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(null);
+    const importedEmpty = await replaceCurrentDesignResumeDocument({
+      importedAt: "2026-04-11T00:00:00.000Z",
+      resumeJson: emptyLabelResume,
+      sourceResumeId: null,
+      sourceMode: "v5",
+    });
+    expect(importedEmpty.resumeJson.basics.website).toEqual({
+      url: "https://www.johndoe.dev",
+      label: "",
+    });
+
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({ revision: 1, resumeJson: importedEmpty.resumeJson }),
+    );
+    const updatedEmpty = await updateCurrentDesignResume({
+      baseRevision: 1,
+      document: {
+        ...importedEmpty.resumeJson,
+        basics: {
+          ...importedEmpty.resumeJson.basics,
+          website: {
+            url: "https://www.johndoe.uk",
+            label: "",
+          },
+        },
+      },
+    });
+    expect(updatedEmpty.resumeJson.basics.website).toEqual({
+      url: "https://www.johndoe.uk",
+      label: "",
+    });
+
+    const mirroredResume = makeValidResumeJson({
+      basics: {
+        ...(buildDefaultReactiveResumeDocument().basics as Record<
+          string,
+          unknown
+        >),
+        name: "John Doe",
+        website: {
+          url: "www.johndoe.dev",
+          label: "www.johndoe.dev",
+        },
+      },
+    });
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({ revision: 1, resumeJson: mirroredResume }),
+    );
+    const clearedMirrored = await updateCurrentDesignResume({
+      baseRevision: 1,
+      document: {
+        ...mirroredResume,
+        basics: {
+          ...mirroredResume.basics,
+          website: {
+            url: "",
+            label: "www.johndoe.dev",
+          },
+        },
+      },
+    });
+    expect(clearedMirrored.resumeJson.basics.website).toEqual({
+      url: "",
+      label: "",
+    });
+
+    const customResume = makeValidResumeJson({
+      basics: {
+        ...(buildDefaultReactiveResumeDocument().basics as Record<
+          string,
+          unknown
+        >),
+        name: "John Doe",
+        website: {
+          url: "www.johndoe.dev",
+          label: "Portfolio",
+        },
+      },
+    });
+    repo.getLatestDesignResumeDocument.mockResolvedValueOnce(
+      makeDocumentRow({ revision: 1, resumeJson: customResume }),
+    );
+    const clearedCustom = await updateCurrentDesignResume({
+      baseRevision: 1,
+      document: {
+        ...customResume,
+        basics: {
+          ...customResume.basics,
+          website: {
+            url: "",
+            label: "Portfolio",
+          },
+        },
+      },
+    });
+    expect(clearedCustom.resumeJson.basics.website).toEqual({
+      url: "",
+      label: "Portfolio",
+    });
   });
 
   it("uses structural equality for patch test operations", async () => {
