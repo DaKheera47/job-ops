@@ -1,3 +1,4 @@
+import { getTenantId, runWithRequestContext } from "@infra/request-context";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeCliClient } from "./claude-cli/client";
 import { CodexClient } from "./codex/client";
@@ -271,6 +272,49 @@ describe("LlmService provider normalization", () => {
     expect(models.length).toBeGreaterThan(1);
   });
 
+  it("preserves fenced content independently across concurrent tenant completions", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const tenantId = getTenantId();
+      await Promise.resolve();
+      const value =
+        tenantId === "tenant-a"
+          ? 'Example:\n```json\n{"tenant":"a"}\n```'
+          : 'Different example: ```typescript\nconst owner = "b";\n```';
+      return completionResponse(
+        "```json\n" + JSON.stringify({ value }) + "\n```",
+      );
+    });
+    const llm = new LlmService({
+      provider: "openrouter",
+      apiKey: "test-key",
+      allowEnvironmentCredentials: false,
+    });
+    const results = await Promise.all(
+      ["tenant-a", "tenant-b"].map((tenantId) =>
+        runWithRequestContext({ tenantId }, () =>
+          llm.callJson<{ value: string }>({
+            model: "test-model",
+            messages: [{ role: "user", content: "Return structured content." }],
+            jsonSchema: TEST_SCHEMA,
+            maxRetries: 0,
+          }),
+        ),
+      ),
+    );
+    expect(results).toEqual([
+      {
+        success: true,
+        data: { value: 'Example:\n```json\n{"tenant":"a"}\n```' },
+      },
+      {
+        success: true,
+        data: {
+          value: 'Different example: ```typescript\nconst owner = "b";\n```',
+        },
+      },
+    ]);
+  });
+
   it("retries a 200 response whose completion is empty and succeeds on the next attempt", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -508,5 +552,131 @@ describe("LlmService provider normalization", () => {
     expect(models).toContain("anthropic/claude-sonnet-4-5");
     const [requestedUrl] = fetchSpy.mock.calls[0] ?? [];
     expect(String(requestedUrl)).toBe("https://api.orcarouter.ai/v1/models");
+  });
+
+  it("unwraps a single-object array across HTTP and CLI providers for object schemas", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      completionResponse('[{"value":"http-unwrapped"}]'),
+    );
+    vi.spyOn(CodexClient.prototype, "callJson").mockResolvedValue({
+      text: '[{"value":"codex-unwrapped"}]',
+      turnId: "turn-1",
+    });
+    vi.spyOn(GeminiCliClient.prototype, "callJson").mockResolvedValue({
+      text: '```json\n[{"value":"gemini-unwrapped"}]\n```',
+    });
+    vi.spyOn(ClaudeCliClient.prototype, "callJson").mockResolvedValue({
+      text: '[{"value":"claude-unwrapped"}]',
+    });
+
+    const httpLlm = new LlmService({
+      provider: "openrouter",
+      apiKey: "sk-or-test",
+    });
+    const codexLlm = new LlmService({ provider: "codex" });
+    const geminiLlm = new LlmService({ provider: "gemini_cli" });
+    const claudeLlm = new LlmService({ provider: "claude_cli" });
+
+    expect(
+      await httpLlm.callJson<{ value: string }>({
+        model: "test-model",
+        messages: [{ role: "user", content: "Return JSON." }],
+        jsonSchema: TEST_SCHEMA,
+      }),
+    ).toEqual({ success: true, data: { value: "http-unwrapped" } });
+
+    expect(
+      await codexLlm.callJson<{ value: string }>({
+        model: "",
+        messages: [{ role: "user", content: "Return JSON." }],
+        jsonSchema: TEST_SCHEMA,
+      }),
+    ).toEqual({ success: true, data: { value: "codex-unwrapped" } });
+
+    expect(
+      await geminiLlm.callJson<{ value: string }>({
+        model: "google/gemini-3-flash-preview",
+        messages: [{ role: "user", content: "Return JSON." }],
+        jsonSchema: TEST_SCHEMA,
+      }),
+    ).toEqual({ success: true, data: { value: "gemini-unwrapped" } });
+
+    expect(
+      await claudeLlm.callJson<{ value: string }>({
+        model: "claude-sonnet-5",
+        messages: [{ role: "user", content: "Return JSON." }],
+        jsonSchema: TEST_SCHEMA,
+      }),
+    ).toEqual({ success: true, data: { value: "claude-unwrapped" } });
+  });
+
+  it("rejects non-object JSON with a retryable parse error on HTTP and CLI providers", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        completionResponse('[{"value":"a"},{"value":"b"}]'),
+      )
+      .mockResolvedValueOnce(completionResponse('"just a string"'));
+
+    const httpLlm = new LlmService({
+      provider: "openrouter",
+      apiKey: "sk-or-test",
+    });
+    const httpResult = await httpLlm.callJson<{ value: string }>({
+      model: "test-model",
+      messages: [{ role: "user", content: "Return JSON." }],
+      jsonSchema: TEST_SCHEMA,
+      maxRetries: 1,
+      retryDelayMs: 1,
+    });
+
+    expect(httpResult.success).toBe(false);
+    if (!httpResult.success) {
+      expect(httpResult.error).toContain("parse");
+      expect(httpResult.error).toContain("expected a JSON object");
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    const geminiSpy = vi
+      .spyOn(GeminiCliClient.prototype, "callJson")
+      .mockResolvedValueOnce({ text: "123" })
+      .mockResolvedValueOnce({ text: '{"value":"recovered-gemini"}' });
+    const geminiLlm = new LlmService({ provider: "gemini_cli" });
+    const geminiResult = await geminiLlm.callJson<{ value: string }>({
+      model: "google/gemini-3-flash-preview",
+      messages: [{ role: "user", content: "Return JSON." }],
+      jsonSchema: TEST_SCHEMA,
+      maxRetries: 1,
+      retryDelayMs: 1,
+    });
+
+    expect(geminiResult).toEqual({
+      success: true,
+      data: { value: "recovered-gemini" },
+    });
+    expect(geminiSpy).toHaveBeenCalledTimes(2);
+
+    const claudeSpy = vi
+      .spyOn(ClaudeCliClient.prototype, "callJson")
+      .mockResolvedValueOnce({ text: "[]" })
+      .mockResolvedValueOnce({ text: '{"value":"recovered-claude"}' });
+    const claudeLlm = new LlmService({ provider: "claude_cli" });
+    const claudeResult = await claudeLlm.callJson<{ value: string }>({
+      model: "claude-sonnet-5",
+      messages: [{ role: "user", content: "Return JSON." }],
+      jsonSchema: TEST_SCHEMA,
+      maxRetries: 1,
+      retryDelayMs: 1,
+    });
+
+    expect(claudeResult).toEqual({
+      success: true,
+      data: { value: "recovered-claude" },
+    });
+    expect(claudeSpy).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,3 +1,4 @@
+import { logger } from "@infra/logger";
 import type { ResumeProfile } from "@shared/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -366,5 +367,108 @@ describe("generateTailoring", () => {
     expect(prompt).toContain("Maximum 8 keywords per category");
     // "keep under 90 words" is stripped from constraints because summaryMaxWords (35) takes precedence
     expect(prompt).not.toContain("keep under 90 words");
+  });
+
+  it("unwraps a single-object array response cleanly", async () => {
+    callJsonMock.mockResolvedValueOnce({
+      success: true,
+      data: [
+        {
+          summary: "**Lead** backend builder",
+          headline: "Principal Engineer",
+          skills: [{ name: "Backend", keywords: ["TypeScript", "Node.js"] }],
+        },
+      ],
+    });
+
+    const result = await generateTailoring("Build APIs", {
+      basics: { name: "Test User", label: "Engineer" },
+    });
+
+    expect(result).toEqual({
+      success: true,
+      data: {
+        summary: "backend builder",
+        headline: "Principal Engineer",
+        skills: [{ name: "Backend", keywords: ["TypeScript", "Node.js"] }],
+      },
+    });
+  });
+
+  it.each([
+    ["string", "plain text response"],
+    [
+      "multi-element array",
+      [
+        { summary: "First", headline: "A", skills: [] },
+        { summary: "Second", headline: "B", skills: [] },
+      ],
+    ],
+    ["empty array", []],
+    ["null", null],
+    ["primitive number", 42],
+  ])("returns failure for non-object %s response instead of blank tailoring fields", async (_label, badData) => {
+    callJsonMock.mockResolvedValueOnce({
+      success: true,
+      data: badData,
+    });
+
+    const result = await generateTailoring("Build APIs", {
+      basics: { name: "Test User", label: "Engineer" },
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.data).toBeUndefined();
+    expect(result.error).toContain("expected a JSON object");
+  });
+
+  it("returns failure when the response object has no usable tailoring fields", async () => {
+    callJsonMock.mockResolvedValueOnce({
+      success: true,
+      data: { summary: "", headline: "   ", skills: [] },
+    });
+
+    const result = await generateTailoring("Build APIs", {
+      basics: { name: "Test User", label: "Engineer" },
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.data).toBeUndefined();
+    expect(result.error).toContain("no usable tailoring fields");
+  });
+
+  it("logs structured metadata rather than raw response data when fields are missing", async () => {
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    callJsonMock.mockResolvedValueOnce({
+      success: true,
+      data: {
+        summary: "Sensitive candidate bio text that must not be logged",
+        headline: "",
+        skills: "not-an-array",
+      },
+    });
+
+    const result = await generateTailoring("Build APIs", {
+      basics: { name: "Test User", label: "Engineer" },
+    });
+
+    expect(result).toEqual({
+      success: true,
+      data: {
+        summary: "Sensitive candidate bio text that must not be logged",
+        headline: "",
+        skills: [],
+      },
+    });
+    expect(warnSpy).toHaveBeenCalledWith(
+      "AI response missing required tailoring fields",
+      {
+        provider: "openrouter",
+        hasSummary: true,
+        hasHeadline: false,
+        hasValidSkillsArray: false,
+        skillsCount: 0,
+      },
+    );
   });
 });
