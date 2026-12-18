@@ -176,4 +176,35 @@ describe("pipeline client helpers", () => {
       }),
     );
   });
+
+  it("sends challenge source cancel requests through the authenticated API client", async () => {
+    const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      createJsonResponse(200, {
+        ok: true,
+        data: {
+          status: "cancelled",
+          extractorId: "gradcracker",
+          remaining: 0,
+          wasSolving: false,
+        },
+        meta: { requestId: "req-cancel-source" },
+      }),
+    );
+
+    await expect(
+      api.cancelPipelineChallengeSource("gradcracker"),
+    ).resolves.toEqual({
+      status: "cancelled",
+      extractorId: "gradcracker",
+      remaining: 0,
+      wasSolving: false,
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/api/pipeline/cancel-challenge-source",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ extractorId: "gradcracker" }),
+      }),
+    );
+  });
 });
