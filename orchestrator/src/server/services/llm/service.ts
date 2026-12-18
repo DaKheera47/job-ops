@@ -35,7 +35,7 @@ import {
   getResponseDetail,
   joinUrl,
 } from "./utils/http";
-import { parseJsonContent } from "./utils/json";
+import { isPlainJsonObject, parseJsonContent } from "./utils/json";
 import { parseErrorMessage, truncate } from "./utils/string";
 
 export class LlmService {
@@ -340,7 +340,11 @@ export class LlmService {
           ...options,
           signal,
         });
-        const parsed = parseJsonContent<T>(result.text, jobId);
+        const parsed = parseJsonResponseForSchema<T>(
+          result.text,
+          options.jsonSchema,
+          jobId,
+        );
         return { success: true, data: parsed };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -382,7 +386,11 @@ export class LlmService {
           ...options,
           signal,
         });
-        const parsed = parseJsonContent<T>(result.text, jobId);
+        const parsed = parseJsonResponseForSchema<T>(
+          result.text,
+          options.jsonSchema,
+          jobId,
+        );
         return { success: true, data: parsed };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -424,7 +432,11 @@ export class LlmService {
           ...options,
           signal,
         });
-        const parsed = parseJsonContent<T>(result.text, jobId);
+        const parsed = parseJsonResponseForSchema<T>(
+          result.text,
+          options.jsonSchema,
+          jobId,
+        );
         return { success: true, data: parsed };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -525,7 +537,11 @@ export class LlmService {
           throw new Error(EMPTY_RESPONSE_ERROR);
         }
 
-        const parsed = parseJsonContent<T>(content, jobId);
+        const parsed = parseJsonResponseForSchema<T>(
+          content,
+          jsonSchema,
+          jobId,
+        );
         return { success: true, data: parsed };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -798,6 +814,46 @@ export class LlmService {
       .map((entry) => entry.name?.trim() || entry.model?.trim() || "")
       .filter(Boolean);
   }
+}
+
+function parseJsonResponseForSchema<T>(
+  content: string,
+  jsonSchema: JsonSchemaDefinition,
+  jobId?: string,
+): T {
+  const parsed = parseJsonContent<unknown>(content, jobId);
+
+  if (jsonSchema?.schema?.type !== "object") {
+    return parsed as T;
+  }
+
+  if (isPlainJsonObject(parsed)) {
+    return parsed as T;
+  }
+
+  if (
+    Array.isArray(parsed) &&
+    parsed.length === 1 &&
+    isPlainJsonObject(parsed[0])
+  ) {
+    return parsed[0] as T;
+  }
+
+  const receivedType = Array.isArray(parsed)
+    ? `array(length=${parsed.length})`
+    : parsed === null
+      ? "null"
+      : typeof parsed;
+
+  logger.error("LLM JSON response did not match expected object schema", {
+    jobId: jobId ?? "unknown",
+    schemaName: jsonSchema.name,
+    receivedType,
+  });
+
+  throw new Error(
+    `Failed to parse JSON response: expected a JSON object, received ${receivedType}`,
+  );
 }
 
 function normalizeProvider(

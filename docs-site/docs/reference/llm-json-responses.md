@@ -15,7 +15,7 @@ Job descriptions and generated text can contain backticks, code examples, and br
 
 ## How to use it
 
-Use your configured AI provider normally. No setting is required. JobOps removes an enclosing response fence and parses the complete JSON value, preserving code fences and backticks inside string values. It can still recover a JSON object surrounded by explanatory prose.
+Use your configured AI provider normally. No setting is required. JobOps removes an enclosing response fence and parses the complete JSON value, preserving code fences and backticks inside string values. It can still recover a JSON object surrounded by explanatory prose. When a feature expects a JSON object schema, a single-element array wrapping that object is unwrapped, while other non-object JSON values trigger the retry flow instead of producing empty fields.
 
 ## Common problems
 

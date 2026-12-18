@@ -6,6 +6,7 @@ import { logger } from "@infra/logger";
 import type { ResumeProfile } from "@shared/types";
 import { stripHtmlTags } from "@shared/utils/string";
 import type { JsonSchemaDefinition } from "./llm/types";
+import { isPlainJsonObject } from "./llm/utils/json";
 import { createConfiguredLlmService, resolveLlmModel } from "./modelSelection";
 import {
   getWritingLanguageLabel,
@@ -113,19 +114,83 @@ export async function generateTailoring(
     };
   }
 
-  const { summary, headline, skills } = result.data;
+  const rawData: unknown = result.data;
+  const candidate =
+    Array.isArray(rawData) &&
+    rawData.length === 1 &&
+    isPlainJsonObject(rawData[0])
+      ? rawData[0]
+      : rawData;
 
-  // Basic validation
-  if (!summary || !headline || !Array.isArray(skills)) {
-    logger.warn("AI response missing required tailoring fields", result.data);
+  if (!isPlainJsonObject(candidate)) {
+    const receivedType = Array.isArray(rawData)
+      ? `array(length=${rawData.length})`
+      : rawData === null
+        ? "null"
+        : typeof rawData;
+    logger.warn("AI tailoring response was not a JSON object", {
+      provider: llm.getProvider(),
+      receivedType,
+    });
+    return {
+      success: false,
+      error: `Invalid tailoring response: expected a JSON object, received ${receivedType}`,
+    };
+  }
+
+  const rawSummary =
+    typeof candidate.summary === "string" ? candidate.summary : "";
+  const rawHeadline =
+    typeof candidate.headline === "string" ? candidate.headline : "";
+  const rawSkills = Array.isArray(candidate.skills)
+    ? candidate.skills
+        .filter((item): item is { name: string; keywords: unknown[] } =>
+          isPlainObjectSkill(item),
+        )
+        .map((item) => ({
+          name: item.name,
+          keywords: item.keywords.filter(
+            (kw): kw is string => typeof kw === "string",
+          ),
+        }))
+    : null;
+
+  const summary = sanitizeText(rawSummary);
+  const headline = sanitizeText(rawHeadline);
+  const skills = rawSkills ?? [];
+
+  if (!summary && !headline && skills.length === 0) {
+    logger.warn("AI tailoring response contained no usable tailoring fields", {
+      provider: llm.getProvider(),
+      hasSummary: false,
+      hasHeadline: false,
+      hasValidSkillsArray: rawSkills !== null,
+      skillsCount: 0,
+      keys: Object.keys(candidate).slice(0, 10),
+    });
+    return {
+      success: false,
+      error: "AI response contained no usable tailoring fields",
+    };
+  }
+
+  // Basic validation for partially missing fields
+  if (!summary || !headline || rawSkills === null) {
+    logger.warn("AI response missing required tailoring fields", {
+      provider: llm.getProvider(),
+      hasSummary: Boolean(summary),
+      hasHeadline: Boolean(headline),
+      hasValidSkillsArray: rawSkills !== null,
+      skillsCount: skills.length,
+    });
   }
 
   return {
     success: true,
     data: {
-      summary: sanitizeText(summary || ""),
-      headline: sanitizeText(headline || ""),
-      skills: skills || [],
+      summary,
+      headline,
+      skills,
     },
   };
 }
@@ -212,6 +277,16 @@ async function buildTailoringPrompt(
       ? `- Avoid these words or phrases: ${writingStyle.doNotUse}`
       : "",
   });
+}
+
+function isPlainObjectSkill(
+  value: unknown,
+): value is { name: string; keywords: unknown[] } {
+  return (
+    isPlainJsonObject(value) &&
+    typeof value.name === "string" &&
+    Array.isArray(value.keywords)
+  );
 }
 
 function sanitizeText(text: string): string {

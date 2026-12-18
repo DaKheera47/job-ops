@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LlmService } from "./llm/service";
 import type { JsonSchemaDefinition } from "./llm/types";
-import { parseJsonContent } from "./llm/utils/json";
+import { parseJsonContent, stripMarkdownCodeFences } from "./llm/utils/json";
 
 const originalFetch = global.fetch;
 
@@ -309,6 +309,92 @@ describe("LlmService", () => {
     const headers = fetchCall?.[1]?.headers as Record<string, string>;
     expect(headers.Authorization).toBeUndefined();
   });
+
+  it("unwraps a single-object JSON array when an object schema is expected", async () => {
+    vi.mocked(global.fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: '```json\n[{"value": "wrapped", "count": 7}]\n```',
+            },
+          },
+        ],
+      }),
+    } as Response);
+
+    const llm = new LlmService({
+      provider: "openrouter",
+      apiKey: "test-api-key",
+    });
+    const result = await llm.callJson<{ value: string; count: number }>({
+      model: "test-model",
+      messages: [{ role: "user", content: "test" }],
+      jsonSchema: testSchema,
+    });
+
+    expect(result).toEqual({
+      success: true,
+      data: { value: "wrapped", count: 7 },
+    });
+  });
+
+  it.each([
+    ["JSON string", JSON.stringify('{"value": "not-an-object", "count": 1}')],
+    [
+      "multi-element array",
+      JSON.stringify([
+        { value: "first", count: 1 },
+        { value: "second", count: 2 },
+      ]),
+    ],
+    ["primitive number", "42"],
+    ["null", "null"],
+  ])("retries and rejects %s when an object schema is expected", async (_label, badContent) => {
+    let callCount = 0;
+    vi.mocked(global.fetch).mockImplementation(async () => {
+      callCount++;
+      if (callCount === 1) {
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [{ message: { content: badContent } }],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            { message: { content: '{"value": "recovered", "count": 2}' } },
+          ],
+        }),
+      } as Response;
+    });
+
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const llm = new LlmService({
+      provider: "openrouter",
+      apiKey: "test-api-key",
+    });
+    const result = await llm.callJson<{ value: string; count: number }>({
+      model: "test-model",
+      messages: [{ role: "user", content: "test" }],
+      jsonSchema: testSchema,
+      maxRetries: 1,
+      retryDelayMs: 1,
+    });
+
+    expect(result).toEqual({
+      success: true,
+      data: { value: "recovered", count: 2 },
+    });
+    expect(callCount).toBe(2);
+  });
 });
 
 describe("parseJsonContent", () => {
@@ -373,5 +459,59 @@ describe("parseJsonContent", () => {
   it("throws on completely invalid content", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(() => parseJsonContent("not json at all")).toThrow();
+  });
+
+  it("handles whitespace-heavy unclosed fences in linear time", () => {
+    const adversarial = `\`\`\`json\n${" ".repeat(100_000)}x`;
+    const startedAt = performance.now();
+    const stripped = stripMarkdownCodeFences(adversarial);
+    const elapsedMs = performance.now() - startedAt;
+
+    expect(stripped).toBe(adversarial);
+    expect(elapsedMs).toBeLessThan(100);
+  });
+
+  it.each([
+    false,
+    true,
+  ])("preserves escaped quotes and backslashes inside JSON strings (wrapped=%s)", (wrapped) => {
+    const value = {
+      command: 'echo "hello \\"world\\"" && path\\to\\file',
+      regex: "\\\\d+\\s+```json",
+    };
+    const json = JSON.stringify(value);
+    const content = wrapped ? `\`\`\`json\n${json}\n\`\`\`` : json;
+    expect(parseJsonContent(content)).toEqual(value);
+  });
+
+  it("extracts JSON from prose around fenced JSON containing inner backticks", () => {
+    const value = {
+      description: "Example:\n```ts\nconst answer = 42;\n```",
+    };
+    const content = `Here is the structured output:\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\`\nLet me know if you need changes.`;
+    expect(parseJsonContent(content)).toEqual(value);
+  });
+
+  it.each([
+    "```json\n```",
+    "``````",
+    "```\n   \n```",
+    "```JSON   ```",
+  ])("handles empty fence %j cleanly", (emptyFence) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(stripMarkdownCodeFences(emptyFence)).toBe("");
+    expect(() => parseJsonContent(emptyFence)).toThrow(
+      /Failed to parse JSON response/,
+    );
+  });
+
+  it("does not run a redundant second JSON.parse when no smaller brace substring exists", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const parseSpy = vi.spyOn(JSON, "parse");
+
+    expect(() => parseJsonContent("{invalid json}")).toThrow(
+      /Failed to parse JSON response/,
+    );
+    expect(parseSpy).toHaveBeenCalledTimes(1);
   });
 });

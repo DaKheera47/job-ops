@@ -81,7 +81,11 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Reference / FAQ",
-      items: ["reference/faq", "reference/documentation-style-guide"],
+      items: [
+        "reference/faq",
+        "reference/documentation-style-guide",
+        "reference/llm-json-responses",
+      ],
     },
   ],
 };
