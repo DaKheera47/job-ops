@@ -63,18 +63,24 @@ export async function prepareChallengeViewer(): Promise<{
   });
 }
 
-export async function solvePipelineChallenge(extractorId: string): Promise<{
-  status: "solved";
-  extractorId: string;
-  challengesRemaining: number;
-  cookiesSaved: number;
-}> {
-  return fetchApi<{
-    status: "solved";
-    extractorId: string;
-    challengesRemaining: number;
-    cookiesSaved: number;
-  }>("/pipeline/solve-challenge", {
+export async function solvePipelineChallenge(extractorId: string): Promise<
+  | {
+      status: "solved";
+      extractorId: string;
+      challengesRemaining: number;
+      cookiesSaved: number;
+    }
+  | { status: "cancelled"; extractorId: string }
+> {
+  return fetchApi<
+    | {
+        status: "solved";
+        extractorId: string;
+        challengesRemaining: number;
+        cookiesSaved: number;
+      }
+    | { status: "cancelled"; extractorId: string }
+  >("/pipeline/solve-challenge", {
     method: "POST",
     body: JSON.stringify({ extractorId }),
   });
@@ -93,6 +99,25 @@ export async function skipPipelineChallengeSearch(
       body: JSON.stringify({ extractorId }),
     },
   );
+}
+
+export async function cancelPipelineChallengeSource(
+  extractorId: string,
+): Promise<{
+  status: "cancelled";
+  extractorId: string;
+  remaining: number;
+  wasSolving: boolean;
+}> {
+  return fetchApi<{
+    status: "cancelled";
+    extractorId: string;
+    remaining: number;
+    wasSolving: boolean;
+  }>("/pipeline/cancel-challenge-source", {
+    method: "POST",
+    body: JSON.stringify({ extractorId }),
+  });
 }
 
 export async function resumePipelineScoring(): Promise<{ resolved: boolean }> {

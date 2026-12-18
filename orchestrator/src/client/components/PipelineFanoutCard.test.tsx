@@ -161,6 +161,102 @@ describe("PipelineFanoutCard", () => {
     expect(onSkipChallengeSearch).toHaveBeenCalledWith("hiringcafe");
   });
 
+  it("delegates cancelling a challenge source", () => {
+    const onCancelChallengeSource = vi.fn();
+    render(
+      <PipelineFanoutCard
+        fanout={fanout}
+        elapsedSeconds={0}
+        challenges={[
+          {
+            extractorId: "gradcracker",
+            extractorName: "Gradcracker",
+            url: "https://example.com/challenge",
+            sources: ["gradcracker"],
+          },
+        ]}
+        solvingExtractor={null}
+        onSolveChallenge={vi.fn()}
+        onCancelChallengeSource={onCancelChallengeSource}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel source" }));
+    expect(onCancelChallengeSource).toHaveBeenCalledWith("gradcracker");
+  });
+
+  it("keeps cancel source clickable while a solve is in flight", () => {
+    render(
+      <PipelineFanoutCard
+        fanout={fanout}
+        elapsedSeconds={0}
+        challenges={[
+          {
+            extractorId: "gradcracker",
+            extractorName: "Gradcracker",
+            url: "https://example.com/challenge",
+            sources: ["gradcracker"],
+          },
+        ]}
+        solvingExtractor="gradcracker"
+        onSolveChallenge={vi.fn()}
+        onCancelChallengeSource={vi.fn()}
+      />,
+    );
+
+    const solveButton = screen.getByRole("button", { name: /Solving…/ });
+    expect(solveButton).toBeDisabled();
+    const cancelButton = screen.getByRole("button", {
+      name: "Cancel source",
+    });
+    expect(cancelButton).toBeEnabled();
+  });
+
+  it("hides cancel source when no cancel handler is passed", () => {
+    render(
+      <PipelineFanoutCard
+        fanout={fanout}
+        elapsedSeconds={0}
+        challenges={[
+          {
+            extractorId: "gradcracker",
+            extractorName: "Gradcracker",
+            url: "https://example.com/challenge",
+            sources: ["gradcracker"],
+          },
+        ]}
+        solvingExtractor={null}
+        onSolveChallenge={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Cancel source" })).toBeNull();
+  });
+
+  it("shows cancelling feedback and disables solve while cancelling", () => {
+    render(
+      <PipelineFanoutCard
+        fanout={fanout}
+        elapsedSeconds={0}
+        challenges={[
+          {
+            extractorId: "gradcracker",
+            extractorName: "Gradcracker",
+            url: "https://example.com/challenge",
+            sources: ["gradcracker"],
+          },
+        ]}
+        solvingExtractor={null}
+        cancellingExtractor="gradcracker"
+        onSolveChallenge={vi.fn()}
+        onCancelChallengeSource={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /Cancelling…/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Solve" })).toBeDisabled();
+  });
+
   it("keeps every busy-role status in the responsive row", () => {
     render(
       <PipelineFanoutCard

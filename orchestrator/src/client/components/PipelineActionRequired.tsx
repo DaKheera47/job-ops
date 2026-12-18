@@ -13,6 +13,10 @@ interface PipelineActionRequiredProps {
   secondaryPendingLabel?: string;
   secondaryPending?: boolean;
   onSecondaryAction?: () => void;
+  cancelActionLabel?: string;
+  cancelPendingLabel?: string;
+  cancelPending?: boolean;
+  onCancelAction?: () => void;
 }
 
 export const PipelineActionRequired = ({
@@ -26,6 +30,10 @@ export const PipelineActionRequired = ({
   secondaryPendingLabel,
   secondaryPending = false,
   onSecondaryAction,
+  cancelActionLabel,
+  cancelPendingLabel,
+  cancelPending = false,
+  onCancelAction,
 }: PipelineActionRequiredProps) => (
   <Alert variant="warning">
     <ShieldAlert />
@@ -40,7 +48,7 @@ export const PipelineActionRequired = ({
         <Button
           size="sm"
           variant="outline"
-          disabled={pending || secondaryPending}
+          disabled={pending || secondaryPending || cancelPending}
           onClick={onAction}
         >
           {pending ? <Loader2 data-icon="inline-start" /> : null}
@@ -50,13 +58,26 @@ export const PipelineActionRequired = ({
           <Button
             size="sm"
             variant="outline"
-            disabled={pending || secondaryPending}
+            disabled={pending || secondaryPending || cancelPending}
             onClick={onSecondaryAction}
           >
             {secondaryPending ? <Loader2 data-icon="inline-start" /> : null}
             {secondaryPending
               ? (secondaryPendingLabel ?? secondaryActionLabel)
               : secondaryActionLabel}
+          </Button>
+        ) : null}
+        {cancelActionLabel && onCancelAction ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={cancelPending || secondaryPending}
+            onClick={onCancelAction}
+          >
+            {cancelPending ? <Loader2 data-icon="inline-start" /> : null}
+            {cancelPending
+              ? (cancelPendingLabel ?? cancelActionLabel)
+              : cancelActionLabel}
           </Button>
         ) : null}
       </div>

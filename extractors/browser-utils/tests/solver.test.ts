@@ -128,4 +128,39 @@ describe("solveChallenge", () => {
       await readFile(join(dir, "hiringcafe-cookies.json"), "utf8"),
     ).toContain("saved-clearance");
   });
+
+  it("returns cancelled without launching when the signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = await solveChallenge(
+      "https://hiringcafe.com/job/req-1",
+      "hiringcafe",
+      dir,
+      5 * 60 * 1000,
+      controller.signal,
+    );
+
+    expect(result).toEqual({ status: "cancelled" });
+    expect(mock.page.goto).not.toHaveBeenCalled();
+  });
+
+  it("returns cancelled when the signal aborts while waiting for the human", async () => {
+    mock.isChallengePage.mockResolvedValue(true);
+    const controller = new AbortController();
+    mock.page.waitForTimeout.mockImplementation(async () => {
+      controller.abort();
+    });
+
+    const result = await solveChallenge(
+      "https://hiringcafe.com/job/req-1",
+      "hiringcafe",
+      dir,
+      5 * 60 * 1000,
+      controller.signal,
+    );
+
+    expect(result).toEqual({ status: "cancelled" });
+    expect(mock.browser.close).toHaveBeenCalledOnce();
+  });
 });

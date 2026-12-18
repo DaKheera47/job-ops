@@ -62,6 +62,7 @@ Implementation flow:
 
 - Leave browser fallback enabled so the extractor can use the existing Playwright/Crawlee challenge handling.
 - When the app opens a challenge browser, complete the challenge and wait for the solver to save a `cf_clearance` cookie. The next HTTP retry uses that saved cookie and the same browser user agent.
+- If you can't complete the challenge, select **Cancel source** on the browser check. The run keeps the Gradcracker jobs found so far and finishes without searching Gradcracker again.
 - Set `GRADCRACKER_FORCE_BROWSER=1` when you specifically need to debug the legacy browser flow.
 
 ### Apply links stay on Gradcracker
