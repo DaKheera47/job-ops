@@ -82,6 +82,11 @@ type ProductEventMap = {
   jobs_pipeline_run_cancel_requested: {
     was_running: boolean;
   };
+  jobs_pipeline_source_cancelled: {
+    extractor_id: string;
+    was_solving: boolean;
+    remaining_checks: number;
+  };
   jobs_pipeline_run_finished: {
     status: "completed" | "failed" | "cancelled";
     had_error_message: boolean;

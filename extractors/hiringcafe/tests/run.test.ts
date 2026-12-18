@@ -885,4 +885,78 @@ describe("runHiringCafe", () => {
       options: { radius: 30, radius_unit: "miles" },
     });
   });
+
+  it("resolves relative apply_url paths against https://hiringcafe.com and preserves absolute URLs", async () => {
+    const relativeJob = createRawJob({
+      original_source_id: "job-relative",
+      apply_url: "/applyclick/0/alr9im24u1kycx1k",
+    });
+    const absoluteJob = createRawJob({
+      original_source_id: "job-absolute",
+      apply_url:
+        "https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL/jobs/1",
+    });
+    const invalidSchemeJob = createRawJob({
+      original_source_id: "job-invalid",
+      apply_url: "javascript:alert(1)",
+    });
+
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        createTextResponse(
+          createSearchHtml([relativeJob, absoluteJob, invalidSchemeJob]),
+        ),
+      ),
+    );
+
+    const { jobs } = await runHiringCafe({
+      searchTerms: ["web developer"],
+      country: "United Kingdom",
+      countryKey: "united kingdom",
+      maxJobsPerTerm: 10,
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]).toMatchObject({
+      sourceJobId: "job-relative",
+      jobUrl: "https://hiringcafe.com/applyclick/0/alr9im24u1kycx1k",
+      applicationLink: "https://hiringcafe.com/applyclick/0/alr9im24u1kycx1k",
+    });
+    expect(jobs[1]).toMatchObject({
+      sourceJobId: "job-absolute",
+      jobUrl: "https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL/jobs/1",
+      applicationLink:
+        "https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL/jobs/1",
+    });
+  });
+
+  it("deduplicates relative and absolute forms of the same apply_url when source job IDs are absent", async () => {
+    const first = createRawJob({
+      original_source_id: undefined,
+      apply_url: "/applyclick/0/same-id",
+    });
+    const second = createRawJob({
+      original_source_id: undefined,
+      apply_url: "https://hiringcafe.com/applyclick/0/same-id",
+    });
+
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(createTextResponse(createSearchHtml([first, second]))),
+    );
+
+    const { jobs } = await runHiringCafe({
+      searchTerms: ["web developer"],
+      country: "United Kingdom",
+      countryKey: "united kingdom",
+      maxJobsPerTerm: 10,
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({
+      jobUrl: "https://hiringcafe.com/applyclick/0/same-id",
+      applicationLink: "https://hiringcafe.com/applyclick/0/same-id",
+    });
+  });
 });

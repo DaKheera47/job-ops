@@ -105,8 +105,10 @@ export interface PipelineFanoutCardProps {
   challenges?: PipelinePendingChallenge[];
   solvingExtractor: string | null;
   skippingExtractor?: string | null;
+  cancellingExtractor?: string | null;
   onSolveChallenge: (extractorId: string) => void;
   onSkipChallengeSearch?: (extractorId: string) => void;
+  onCancelChallengeSource?: (extractorId: string) => void;
 }
 
 const formatElapsed = (seconds: number) =>
@@ -119,8 +121,10 @@ export const PipelineFanoutCard = ({
   challenges = [],
   solvingExtractor,
   skippingExtractor = null,
+  cancellingExtractor = null,
   onSolveChallenge,
   onSkipChallengeSearch,
+  onCancelChallengeSource,
 }: PipelineFanoutCardProps) => {
   const complete = fanout.roles.reduce((sum, role) => sum + role.complete, 0);
   const checks = fanout.roles.reduce((sum, role) => sum + role.check, 0);
@@ -266,6 +270,16 @@ export const PipelineFanoutCard = ({
             onSecondaryAction={
               challenge.canSkipSearch && challenge.solveAttempted
                 ? () => onSkipChallengeSearch?.(challenge.extractorId)
+                : undefined
+            }
+            cancelActionLabel={
+              onCancelChallengeSource ? "Cancel source" : undefined
+            }
+            cancelPendingLabel="Cancelling…"
+            cancelPending={cancellingExtractor === challenge.extractorId}
+            onCancelAction={
+              onCancelChallengeSource
+                ? () => onCancelChallengeSource(challenge.extractorId)
                 : undefined
             }
           />
