@@ -59,6 +59,433 @@ describe.sequential("database migrations", () => {
     );
   });
 
+  it("preserves pipeline run details and owner across reboots", async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "job-ops-migrate-"));
+    const script = `
+      import { join } from "node:path";
+      import { pathToFileURL } from "node:url";
+      import Database from "better-sqlite3";
+
+      const dbPath = join(process.env.DATA_DIR, "jobs.db");
+      const migrationUrl = pathToFileURL(join(process.cwd(), "src/server/db/migrate.ts")).href;
+      await import(\`\${migrationUrl}?run=initial\`);
+
+      const sqlite = new Database(dbPath);
+      sqlite.prepare("INSERT INTO users(id, username) VALUES (?, ?)").run("user-member", "member");
+      sqlite.prepare(\`INSERT INTO pipeline_runs(
+        id, tenant_id, status, config_snapshot, requested_config, effective_config, result_summary, user_id
+      ) VALUES (?, 'tenant_default', 'cancelled', ?, ?, ?, ?, ?)\`).run(
+        "run-1",
+        '{"snapshot":true}',
+        '{"sources":["hiringcafe"]}',
+        '{"country":"philippines"}',
+        '{"stage":"discovery"}',
+        "user-member",
+      );
+      sqlite.close();
+
+      await import(\`\${migrationUrl}?run=reboot\`);
+
+      const migratedDb = new Database(dbPath, { readonly: true });
+      const row = migratedDb.prepare(
+        "SELECT status, config_snapshot, requested_config, effective_config, result_summary, user_id FROM pipeline_runs WHERE id = ?",
+      ).get("run-1");
+      const expected = {
+        status: "cancelled",
+        config_snapshot: '{"snapshot":true}',
+        requested_config: '{"sources":["hiringcafe"]}',
+        effective_config: '{"country":"philippines"}',
+        result_summary: '{"stage":"discovery"}',
+        user_id: "user-member",
+      };
+      for (const [column, value] of Object.entries(expected)) {
+        if (row?.[column] !== value) {
+          throw new Error(\`pipeline_runs.\${column} was \${row?.[column]} after reboot, expected \${value}\`);
+        }
+      }
+      migratedDb.close();
+    `;
+
+    execFileSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "-e", script],
+      {
+        env: {
+          ...process.env,
+          DATA_DIR: tempDir,
+        },
+        stdio: "pipe",
+      },
+    );
+  });
+
+  it("drops a stale pre-user_id pipeline_runs_new staging table alongside pipeline_runs", async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "job-ops-migrate-"));
+    const script = `
+      import { join } from "node:path";
+      import { pathToFileURL } from "node:url";
+      import Database from "better-sqlite3";
+
+      const dbPath = join(process.env.DATA_DIR, "jobs.db");
+      const migrationUrl = pathToFileURL(join(process.cwd(), "src/server/db/migrate.ts")).href;
+      await import(\`\${migrationUrl}?run=initial\`);
+
+      const sqlite = new Database(dbPath);
+      sqlite.prepare("INSERT INTO users(id, username) VALUES (?, ?)").run("user-owner", "owner");
+      sqlite.prepare("INSERT INTO users(id, username) VALUES (?, ?)").run("user-member", "member");
+      sqlite.prepare("INSERT INTO tenant_memberships(id, user_id, tenant_id, role) VALUES (?, ?, 'tenant_default', 'owner')").run("mem-owner", "user-owner");
+      sqlite.prepare("INSERT INTO tenant_memberships(id, user_id, tenant_id, role) VALUES (?, ?, 'tenant_default', 'member')").run("mem-member", "user-member");
+      sqlite.prepare(\`INSERT INTO pipeline_runs(
+        id, tenant_id, status, config_snapshot, requested_config, effective_config, result_summary, user_id
+      ) VALUES (?, 'tenant_default', 'cancelled', ?, ?, ?, ?, ?)\`).run(
+        "run-live",
+        '{"snapshot":"live"}',
+        '{"sources":["hiringcafe"]}',
+        '{"country":"uk"}',
+        '{"stage":"discovery","count":3}',
+        "user-member",
+      );
+      // Simulate a leftover pre-PR #786 staging table missing user_id and containing stale data.
+      sqlite.exec(\`
+        CREATE TABLE pipeline_runs_new (
+          id TEXT PRIMARY KEY,
+          tenant_id TEXT NOT NULL DEFAULT 'tenant_default',
+          started_at TEXT NOT NULL DEFAULT (datetime('now')),
+          completed_at TEXT,
+          status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running', 'completed', 'failed', 'cancelled')),
+          jobs_discovered INTEGER NOT NULL DEFAULT 0,
+          jobs_processed INTEGER NOT NULL DEFAULT 0,
+          error_message TEXT,
+          config_snapshot TEXT,
+          requested_config TEXT,
+          effective_config TEXT,
+          result_summary TEXT,
+          FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+        );
+        INSERT INTO pipeline_runs_new(id, tenant_id, status, config_snapshot)
+        VALUES ('run-stale', 'tenant_default', 'failed', '{"snapshot":"stale"}');
+      \`);
+      sqlite.close();
+
+      await import(\`\${migrationUrl}?run=reboot\`);
+
+      const migratedDb = new Database(dbPath, { readonly: true });
+      const leftoverStaging = migratedDb
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pipeline_runs_new'")
+        .get();
+      if (leftoverStaging) {
+        throw new Error("pipeline_runs_new was not cleaned up after migration");
+      }
+
+      const rows = migratedDb.prepare("SELECT * FROM pipeline_runs").all();
+      if (rows.length !== 1 || rows[0]?.id !== "run-live") {
+        throw new Error(\`Expected only run-live after recovery, got \${JSON.stringify(rows)}\`);
+      }
+
+      const expected = {
+        tenant_id: "tenant_default",
+        status: "cancelled",
+        config_snapshot: '{"snapshot":"live"}',
+        requested_config: '{"sources":["hiringcafe"]}',
+        effective_config: '{"country":"uk"}',
+        result_summary: '{"stage":"discovery","count":3}',
+        user_id: "user-member",
+      };
+      for (const [column, value] of Object.entries(expected)) {
+        if (rows[0]?.[column] !== value) {
+          throw new Error(\`pipeline_runs.\${column} was \${rows[0]?.[column]} after stale staging recovery, expected \${value}\`);
+        }
+      }
+      migratedDb.close();
+    `;
+
+    execFileSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "-e", script],
+      {
+        env: {
+          ...process.env,
+          DATA_DIR: tempDir,
+        },
+        stdio: "pipe",
+      },
+    );
+  });
+
+  it("recovers pipeline_runs rows from leftover pipeline_runs_new when pipeline_runs is missing", async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "job-ops-migrate-"));
+    const script = `
+      import { join } from "node:path";
+      import { pathToFileURL } from "node:url";
+      import Database from "better-sqlite3";
+
+      const dbPath = join(process.env.DATA_DIR, "jobs.db");
+      const migrationUrl = pathToFileURL(join(process.cwd(), "src/server/db/migrate.ts")).href;
+      await import(\`\${migrationUrl}?run=initial\`);
+
+      // Case B1: crash between DROP TABLE pipeline_runs and RENAME with user_id present.
+      const sqlite = new Database(dbPath);
+      sqlite.prepare("INSERT INTO users(id, username) VALUES (?, ?)").run("user-owner", "owner");
+      sqlite.prepare("INSERT INTO users(id, username) VALUES (?, ?)").run("user-member", "member");
+      sqlite.prepare("INSERT INTO tenant_memberships(id, user_id, tenant_id, role) VALUES (?, ?, 'tenant_default', 'owner')").run("mem-owner", "user-owner");
+      sqlite.prepare("INSERT INTO tenant_memberships(id, user_id, tenant_id, role) VALUES (?, ?, 'tenant_default', 'member')").run("mem-member", "user-member");
+      sqlite.prepare(\`INSERT INTO pipeline_runs(
+        id, tenant_id, status, config_snapshot, requested_config, effective_config, result_summary, user_id
+      ) VALUES (?, 'tenant_default', 'cancelled', ?, ?, ?, ?, ?)\`).run(
+        "run-recovered",
+        '{"snapshot":"recovered"}',
+        '{"sources":["freehire"]}',
+        '{"country":"us"}',
+        '{"stage":"tailoring","count":5}',
+        "user-member",
+      );
+      sqlite.exec("ALTER TABLE pipeline_runs RENAME TO pipeline_runs_new;");
+      sqlite.close();
+
+      await import(\`\${migrationUrl}?run=recover-with-user\`);
+
+      const recoveredDb = new Database(dbPath);
+      const stagingAfterFirst = recoveredDb
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pipeline_runs_new'")
+        .get();
+      if (stagingAfterFirst) {
+        throw new Error("pipeline_runs_new still existed after Case B recovery");
+      }
+
+      const recoveredRow = recoveredDb.prepare(
+        "SELECT tenant_id, status, config_snapshot, requested_config, effective_config, result_summary, user_id FROM pipeline_runs WHERE id = ?",
+      ).get("run-recovered");
+      const expectedFirst = {
+        tenant_id: "tenant_default",
+        status: "cancelled",
+        config_snapshot: '{"snapshot":"recovered"}',
+        requested_config: '{"sources":["freehire"]}',
+        effective_config: '{"country":"us"}',
+        result_summary: '{"stage":"tailoring","count":5}',
+        user_id: "user-member",
+      };
+      for (const [column, value] of Object.entries(expectedFirst)) {
+        if (recoveredRow?.[column] !== value) {
+          throw new Error(\`Case B1 pipeline_runs.\${column} was \${recoveredRow?.[column]}, expected \${value}\`);
+        }
+      }
+
+      // Case B2: crash between DROP TABLE pipeline_runs and RENAME on a pre-PR #786 staging schema (no user_id).
+      recoveredDb.exec(\`
+        DROP TABLE pipeline_runs;
+        CREATE TABLE pipeline_runs_new (
+          id TEXT PRIMARY KEY,
+          tenant_id TEXT NOT NULL DEFAULT 'tenant_default',
+          started_at TEXT NOT NULL DEFAULT (datetime('now')),
+          completed_at TEXT,
+          status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running', 'completed', 'failed', 'cancelled')),
+          jobs_discovered INTEGER NOT NULL DEFAULT 0,
+          jobs_processed INTEGER NOT NULL DEFAULT 0,
+          error_message TEXT,
+          config_snapshot TEXT,
+          requested_config TEXT,
+          effective_config TEXT,
+          result_summary TEXT,
+          FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+        );
+        INSERT INTO pipeline_runs_new(
+          id, tenant_id, status, config_snapshot, requested_config, effective_config, result_summary
+        ) VALUES (
+          'run-legacy-recovered',
+          'tenant_default',
+          'completed',
+          '{"snapshot":"legacy-crash"}',
+          '{"sources":["gradcracker"]}',
+          '{"limit":20}',
+          '{"stage":"complete","count":7}'
+        );
+      \`);
+      recoveredDb.close();
+
+      await import(\`\${migrationUrl}?run=recover-pre-user\`);
+
+      const finalDb = new Database(dbPath, { readonly: true });
+      const stagingAfterSecond = finalDb
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pipeline_runs_new'")
+        .get();
+      if (stagingAfterSecond) {
+        throw new Error("pipeline_runs_new still existed after pre-user_id Case B recovery");
+      }
+
+      const legacyRecoveredRow = finalDb.prepare(
+        "SELECT tenant_id, status, config_snapshot, requested_config, effective_config, result_summary, user_id FROM pipeline_runs WHERE id = ?",
+      ).get("run-legacy-recovered");
+      const expectedSecond = {
+        tenant_id: "tenant_default",
+        status: "completed",
+        config_snapshot: '{"snapshot":"legacy-crash"}',
+        requested_config: '{"sources":["gradcracker"]}',
+        effective_config: '{"limit":20}',
+        result_summary: '{"stage":"complete","count":7}',
+        user_id: "user-owner",
+      };
+      for (const [column, value] of Object.entries(expectedSecond)) {
+        if (legacyRecoveredRow?.[column] !== value) {
+          throw new Error(\`Case B2 pipeline_runs.\${column} was \${legacyRecoveredRow?.[column]}, expected \${value}\`);
+        }
+      }
+      finalDb.close();
+    `;
+
+    execFileSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "-e", script],
+      {
+        env: {
+          ...process.env,
+          DATA_DIR: tempDir,
+        },
+        stdio: "pipe",
+      },
+    );
+  });
+
+  it("preserves member and cross-tenant pipeline runs while backfilling null user_id to each tenant owner", async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "job-ops-migrate-"));
+    const script = `
+      import { join } from "node:path";
+      import { pathToFileURL } from "node:url";
+      import Database from "better-sqlite3";
+
+      const dbPath = join(process.env.DATA_DIR, "jobs.db");
+      const migrationUrl = pathToFileURL(join(process.cwd(), "src/server/db/migrate.ts")).href;
+      await import(\`\${migrationUrl}?run=initial\`);
+
+      const sqlite = new Database(dbPath);
+      sqlite.prepare("INSERT INTO tenants(id, name, slug) VALUES (?, ?, ?)").run("tenant_acme", "Acme Corp", "acme");
+
+      sqlite.prepare("INSERT INTO users(id, username) VALUES (?, ?)").run("user-owner", "owner");
+      sqlite.prepare("INSERT INTO users(id, username) VALUES (?, ?)").run("user-member", "member");
+      sqlite.prepare("INSERT INTO users(id, username) VALUES (?, ?)").run("user-acme-owner", "acme-owner");
+      sqlite.prepare("INSERT INTO users(id, username) VALUES (?, ?)").run("user-acme-member", "acme-member");
+
+      sqlite.prepare("INSERT INTO tenant_memberships(id, user_id, tenant_id, role) VALUES (?, ?, ?, ?)").run("m-owner", "user-owner", "tenant_default", "owner");
+      sqlite.prepare("INSERT INTO tenant_memberships(id, user_id, tenant_id, role) VALUES (?, ?, ?, ?)").run("m-member", "user-member", "tenant_default", "member");
+      sqlite.prepare("INSERT INTO tenant_memberships(id, user_id, tenant_id, role) VALUES (?, ?, ?, ?)").run("m-acme-owner", "user-acme-owner", "tenant_acme", "owner");
+      sqlite.prepare("INSERT INTO tenant_memberships(id, user_id, tenant_id, role) VALUES (?, ?, ?, ?)").run("m-acme-member", "user-acme-member", "tenant_acme", "member");
+
+      const insertRun = sqlite.prepare(\`INSERT INTO pipeline_runs(
+        id, tenant_id, status, config_snapshot, requested_config, effective_config, result_summary, user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)\`);
+
+      insertRun.run(
+        "run-default-member",
+        "tenant_default",
+        "cancelled",
+        '{"snapshot":"default-member"}',
+        '{"sources":["hiringcafe"]}',
+        '{"country":"philippines"}',
+        '{"stage":"discovery","count":4}',
+        "user-member",
+      );
+      insertRun.run(
+        "run-default-legacy-null",
+        "tenant_default",
+        "completed",
+        '{"snapshot":"default-legacy"}',
+        '{"sources":["gradcracker"]}',
+        '{"limit":10}',
+        '{"stage":"complete","count":2}',
+        null,
+      );
+      insertRun.run(
+        "run-acme-member",
+        "tenant_acme",
+        "failed",
+        '{"snapshot":"acme-member"}',
+        '{"sources":["freehire"]}',
+        '{"country":"uk"}',
+        '{"stage":"tailoring","count":1}',
+        "user-acme-member",
+      );
+      insertRun.run(
+        "run-acme-legacy-null",
+        "tenant_acme",
+        "completed",
+        '{"snapshot":"acme-legacy"}',
+        '{"sources":["seek"]}',
+        '{"country":"au"}',
+        '{"stage":"complete","count":6}',
+        null,
+      );
+      sqlite.close();
+
+      await import(\`\${migrationUrl}?run=reboot\`);
+
+      const migratedDb = new Database(dbPath, { readonly: true });
+      const selectRun = migratedDb.prepare(
+        "SELECT tenant_id, status, config_snapshot, requested_config, effective_config, result_summary, user_id FROM pipeline_runs WHERE id = ?",
+      );
+
+      const expectations = {
+        "run-default-member": {
+          tenant_id: "tenant_default",
+          status: "cancelled",
+          config_snapshot: '{"snapshot":"default-member"}',
+          requested_config: '{"sources":["hiringcafe"]}',
+          effective_config: '{"country":"philippines"}',
+          result_summary: '{"stage":"discovery","count":4}',
+          user_id: "user-member",
+        },
+        "run-default-legacy-null": {
+          tenant_id: "tenant_default",
+          status: "completed",
+          config_snapshot: '{"snapshot":"default-legacy"}',
+          requested_config: '{"sources":["gradcracker"]}',
+          effective_config: '{"limit":10}',
+          result_summary: '{"stage":"complete","count":2}',
+          user_id: "user-owner",
+        },
+        "run-acme-member": {
+          tenant_id: "tenant_acme",
+          status: "failed",
+          config_snapshot: '{"snapshot":"acme-member"}',
+          requested_config: '{"sources":["freehire"]}',
+          effective_config: '{"country":"uk"}',
+          result_summary: '{"stage":"tailoring","count":1}',
+          user_id: "user-acme-member",
+        },
+        "run-acme-legacy-null": {
+          tenant_id: "tenant_acme",
+          status: "completed",
+          config_snapshot: '{"snapshot":"acme-legacy"}',
+          requested_config: '{"sources":["seek"]}',
+          effective_config: '{"country":"au"}',
+          result_summary: '{"stage":"complete","count":6}',
+          user_id: "user-acme-owner",
+        },
+      };
+
+      for (const [runId, expected] of Object.entries(expectations)) {
+        const row = selectRun.get(runId);
+        for (const [column, value] of Object.entries(expected)) {
+          if (row?.[column] !== value) {
+            throw new Error(\`\${runId}.\${column} was \${row?.[column]} after reboot, expected \${value}\`);
+          }
+        }
+      }
+
+      migratedDb.close();
+    `;
+
+    execFileSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "-e", script],
+      {
+        env: {
+          ...process.env,
+          DATA_DIR: tempDir,
+        },
+        stdio: "pipe",
+      },
+    );
+  });
+
   it("creates tenant foreign keys for tenant-scoped core tables", async () => {
     tempDir = await mkdtemp(join(tmpdir(), "job-ops-migrate-"));
     const script = `
