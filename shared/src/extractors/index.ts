@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const TENSORUST_SAMPLE_SIZE = 10;
+
 export const EXTRACTOR_SOURCE_IDS = [
   "gradcracker",
   "indeed",

@@ -1,10 +1,10 @@
+import { TENSORUST_SAMPLE_SIZE as maxRows } from "@shared/extractors";
 import { resolveSearchCities } from "@shared/search-cities.js";
 import type { ExtractorManifest } from "@shared/types/extractors";
 import type { CreateJobInput } from "@shared/types/jobs";
 
 const endpoint = "https://tools.tensorust.com/api/linkedin-jobs?channel=jobops";
 const maxLookups = 6;
-const maxRows = 10;
 
 function field(value: unknown): string {
   return typeof value === "string" ? value.trim().slice(0, 300) : "";
