@@ -1,4 +1,5 @@
 import * as api from "@client/api";
+import { selectionNotice } from "@shared/extractors";
 import {
   createLocationIntent,
   planLocationSources,
@@ -454,8 +455,10 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
 
   const compatibleEnabledSources = useMemo(
     () =>
-      sourcePlans.compatibleSources.filter((source): source is JobSource =>
-        enabledSources.includes(source as JobSource),
+      sourcePlans.compatibleSources.filter(
+        (source): source is JobSource =>
+          enabledSources.includes(source as JobSource) &&
+          !selectionNotice(source),
       ),
     [enabledSources, sourcePlans.compatibleSources],
   );

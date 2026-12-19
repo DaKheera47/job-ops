@@ -113,6 +113,14 @@ describe("usePipelineSources", () => {
     ensureSessionStorage().clear();
   });
 
+  it("requires an explicit selection before sending a search to Tensorust", () => {
+    const allowed = ["tensorust", "linkedin"] as const;
+    const { result } = renderHook(() => usePipelineSources(allowed));
+    expect(result.current.pipelineSources).toEqual(["linkedin"]);
+    act(() => result.current.setPipelineSources(["tensorust"]));
+    expect(result.current.pipelineSources).toEqual(["tensorust"]);
+  });
+
   it("filters stored sources to enabled sources", () => {
     ensureStorage().setItem(
       PIPELINE_SOURCES_STORAGE_KEY,

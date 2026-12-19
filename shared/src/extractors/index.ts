@@ -18,6 +18,7 @@ export const EXTRACTOR_SOURCE_IDS = [
   "wazzuf",
   "freehire",
   "eurojobs",
+  "tensorust",
   "manual",
 ] as const;
 
@@ -29,6 +30,7 @@ export interface ExtractorSourceMetadata {
   category: "pipeline" | "manual";
   requiresCredentials?: boolean;
   ukOnly?: boolean;
+  selectionNotice?: string;
 }
 
 export const EXTRACTOR_SOURCE_METADATA: Record<
@@ -89,6 +91,13 @@ export const EXTRACTOR_SOURCE_METADATA: Record<
   wazzuf: { label: "WUZZUF", order: 110, category: "pipeline" },
   freehire: { label: "FreeHire", order: 115, category: "pipeline" },
   eurojobs: { label: "EuroJobs", order: 117, category: "pipeline" },
+  tensorust: {
+    label: "LinkedIn via Tensorust",
+    order: 118,
+    category: "pipeline",
+    selectionNotice:
+      "Sends terms and locations to Tensorust. Up to 10 public listings per search, six searches per run.",
+  },
   manual: { label: "Manual", order: 120, category: "manual" },
 };
 
@@ -105,6 +114,12 @@ export const extractorSourceEnum = z.enum(extractorSourceTuple);
 
 export function isExtractorSourceId(value: string): value is ExtractorSourceId {
   return EXTRACTOR_SOURCE_IDS.includes(value as ExtractorSourceId);
+}
+
+export function selectionNotice(source: string): string | undefined {
+  return isExtractorSourceId(source)
+    ? EXTRACTOR_SOURCE_METADATA[source].selectionNotice
+    : undefined;
 }
 
 export function sourceLabel(source: ExtractorSourceId): string {
