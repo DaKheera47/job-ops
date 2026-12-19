@@ -1,4 +1,5 @@
 import * as api from "@client/api";
+import { selectionNotice, TENSORUST_SAMPLE_SIZE } from "@shared/extractors";
 import {
   createLocationIntent,
   planLocationSources,
@@ -454,8 +455,10 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
 
   const compatibleEnabledSources = useMemo(
     () =>
-      sourcePlans.compatibleSources.filter((source): source is JobSource =>
-        enabledSources.includes(source as JobSource),
+      sourcePlans.compatibleSources.filter(
+        (source): source is JobSource =>
+          enabledSources.includes(source as JobSource) &&
+          !selectionNotice(source),
       ),
     [enabledSources, sourcePlans.compatibleSources],
   );
@@ -465,6 +468,19 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
     [pipelineSources, isSourceAvailableForRun],
   );
   const countrySelectionInvalid = values.country.length === 0;
+  const sampleCities =
+    sourcePlanBySource.get("tensorust")?.requestedCities ?? [];
+  const sampleLocation = sampleCities[0] || values.country;
+  const sampleCapacity =
+    TENSORUST_SAMPLE_SIZE *
+    values.searchTerms.length *
+    Math.max(1, sampleCities.length);
+  const sampleLimitReached =
+    compatiblePipelineSources.length === 1 &&
+    compatiblePipelineSources[0] === "tensorust" &&
+    !selectedWatchlistSourceIds.length &&
+    sampleCapacity > 0 &&
+    values.topN > sampleCapacity;
   const sourceRows = useMemo<AutomaticSourcePickerRow[]>(
     () =>
       sourceDisplayOrder.flatMap((source) => {
@@ -944,6 +960,33 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
                   onSourceToggle={handleSourceToggle}
                   onWatchlistSourceToggle={onToggleWatchlistSource}
                 />
+
+                {sampleLimitReached && (
+                  <p
+                    aria-live="polite"
+                    className="text-sm text-muted-foreground"
+                  >
+                    This search can return at most {sampleCapacity} public cards
+                    for {values.topN} requested resumes. Add another source or
+                    search term, or lower Resumes tailored.{" "}
+                    <a
+                      className="underline"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      href={`https://tools.tensorust.com/linkedin-jobs?channel=jobops#${new URLSearchParams(
+                        {
+                          keywords: values.searchTerms[0],
+                          location: sampleLocation,
+                          intent: "expand",
+                        },
+                      )}`}
+                    >
+                      Review a larger sample on Tensorust
+                    </a>{" "}
+                    with the first term and location ($4.99 for seven days, no
+                    renewal). This does not change the JobOps limit.
+                  </p>
+                )}
 
                 <AutomaticRunAdvancedSettings
                   searchScope={searchScope}

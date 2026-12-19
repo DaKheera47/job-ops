@@ -38,6 +38,21 @@ const currentConfig: PipelineSearchPresetConfig = {
 };
 
 describe("search plan location review", () => {
+  it("cannot add a hosted search on the user's behalf", () => {
+    const { config } = normalizePipelineSearchPlanConfig({
+      currentConfig,
+      registry: {
+        ...registry,
+        manifestBySource: new Map([
+          ["linkedin", {}],
+          ["tensorust", {}],
+        ]),
+      } as unknown as ExtractorRegistry,
+      candidate: { sources: ["tensorust"] },
+    });
+    expect(config.sources).toEqual(["linkedin"]);
+  });
+
   it("uses generated cities instead of a previous map area", () => {
     const { config } = normalizePipelineSearchPlanConfig({
       currentConfig,

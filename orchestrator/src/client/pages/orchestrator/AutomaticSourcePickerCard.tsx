@@ -1,3 +1,4 @@
+import { selectionNotice } from "@shared/extractors";
 import type { JobSource, WatchlistSelectedSource } from "@shared/types";
 import {
   AnimatePresence,
@@ -376,6 +377,11 @@ function SourceGroup({
                   <span className="block text-sm font-semibold">
                     {sourceLabel[row.source]}
                   </span>
+                  {selectionNotice(row.source) && (
+                    <span className="block whitespace-normal text-xs font-normal text-muted-foreground">
+                      {selectionNotice(row.source)}
+                    </span>
+                  )}
                 </span>
               </Button>
             </motion.div>

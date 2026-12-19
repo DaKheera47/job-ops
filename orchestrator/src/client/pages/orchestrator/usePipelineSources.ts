@@ -1,3 +1,4 @@
+import { selectionNotice } from "@shared/extractors";
 import type { JobSource } from "@shared/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getAuthScopedStorageKey } from "@/client/api/client";
@@ -36,7 +37,9 @@ const normalizeSources = (
   allowedSources: JobSource[],
 ) => {
   const filtered = sources.filter((value) => allowedSources.includes(value));
-  return filtered.length > 0 ? filtered : allowedSources.slice(0, 1);
+  return filtered.length > 0
+    ? filtered
+    : allowedSources.filter((source) => !selectionNotice(source)).slice(0, 1);
 };
 
 const sourcesMatch = (left: JobSource[], right: JobSource[]) =>
@@ -50,19 +53,21 @@ export const usePipelineSources = (enabledSources?: readonly JobSource[]) => {
   );
   const storageKey = useMemo(() => getPipelineSourcesStorageKey(), []);
   const [pipelineSources, setPipelineSources] = useState<JobSource[]>(() => {
+    const defaults = allowedSources.filter(
+      (source) => !selectionNotice(source),
+    );
     try {
       const raw = readPipelineSourcesStorage(storageKey);
-      if (!raw) return normalizeSources(allowedSources, allowedSources);
+      if (!raw) return defaults;
       const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed))
-        return normalizeSources(allowedSources, allowedSources);
+      if (!Array.isArray(parsed)) return defaults;
       const next = parsed.filter((value): value is JobSource =>
         orderedSources.includes(value),
       );
       migrateLegacyPipelineSourcesStorage(storageKey, raw);
       return normalizeSources(next, allowedSources);
     } catch {
-      return normalizeSources(allowedSources, allowedSources);
+      return defaults;
     }
   });
 

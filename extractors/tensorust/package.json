@@ -1,0 +1,10 @@
+{
+  "name": "tensorust-extractor",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Public LinkedIn job samples through Tensorust",
+  "scripts": {
+    "check:types": "tsc --noEmit"
+  }
+}

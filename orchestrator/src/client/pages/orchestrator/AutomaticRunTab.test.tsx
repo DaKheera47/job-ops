@@ -176,6 +176,41 @@ describe("AutomaticRunTab", () => {
     Element.prototype.releasePointerCapture ??= vi.fn();
   });
 
+  it("offers a separate sample only when a selected Tensorust search cannot fill the requested count", async () => {
+    render(
+      <AutomaticRunTab
+        open
+        settings={createAppSettings({
+          searchTerms: { value: ["C++ & data"], default: [], override: null },
+          searchCities: { value: "London", default: "", override: "London" },
+          jobspyCountryIndeed: {
+            value: "united kingdom",
+            default: "",
+            override: "united kingdom",
+          },
+        })}
+        enabledSources={["tensorust"]}
+        pipelineSources={["tensorust"]}
+        onToggleSource={vi.fn()}
+        onSetPipelineSources={vi.fn()}
+        isPipelineRunning={false}
+        onSaveAndRun={vi.fn()}
+      />,
+    );
+    openConfigureDetails();
+    const name = "Review a larger sample on Tensorust";
+    expect(screen.queryByRole("link", { name })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Run settings" }));
+    const count = await screen.findByLabelText("Resumes tailored");
+    fireEvent.change(count, { target: { value: "11" } });
+    expect(await screen.findByRole("link", { name })).toHaveAttribute(
+      "href",
+      "https://tools.tensorust.com/linkedin-jobs?channel=jobops#keywords=C%2B%2B+%26+data&location=London&intent=expand",
+    );
+    fireEvent.change(count, { target: { value: "10" } });
+    expect(screen.queryByRole("link", { name })).toBeNull();
+  });
+
   it("opens with the lean search composer first", () => {
     render(
       <AutomaticRunTab

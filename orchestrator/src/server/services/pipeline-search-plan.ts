@@ -216,7 +216,11 @@ function normalizeSources(
       continue;
     }
     const source = item as ExtractorSourceId;
-    if (!registry.manifestBySource.has(source)) {
+    if (
+      !registry.manifestBySource.has(source) ||
+      (EXTRACTOR_SOURCE_METADATA[source].selectionNotice &&
+        !fallback.includes(source))
+    ) {
       removed.push(source);
       continue;
     }
@@ -302,8 +306,10 @@ function filterCompatibleSources(args: {
       searchScope: config.searchScope,
       matchStrictness: config.matchStrictness,
     },
-    sources: [...PIPELINE_EXTRACTOR_SOURCE_IDS].filter((source) =>
-      registry.manifestBySource.has(source),
+    sources: [...PIPELINE_EXTRACTOR_SOURCE_IDS].filter(
+      (source) =>
+        registry.manifestBySource.has(source) &&
+        !EXTRACTOR_SOURCE_METADATA[source].selectionNotice,
     ),
     capabilitiesBySource: registry.locationCapabilitiesBySource ?? {},
   });
@@ -490,8 +496,11 @@ export async function planPipelineSearch(
   input: PipelineSearchPlanRequest,
 ): Promise<PipelineSearchPlanResponse> {
   const registry = await getExtractorRegistry();
-  const runtimeSources = PIPELINE_EXTRACTOR_SOURCE_IDS.filter((source) =>
-    registry.manifestBySource.has(source),
+  const runtimeSources = PIPELINE_EXTRACTOR_SOURCE_IDS.filter(
+    (source) =>
+      registry.manifestBySource.has(source) &&
+      (!EXTRACTOR_SOURCE_METADATA[source].selectionNotice ||
+        input.currentConfig.sources.includes(source)),
   );
 
   if (runtimeSources.length === 0) {
