@@ -25,6 +25,8 @@ const VALIDATION_SCHEMA: JsonSchemaDefinition = {
 /** Documented suggestions, not a list of models enabled for this login. */
 export const CLAUDE_CLI_SUGGESTED_MODELS: string[] = [
   DEFAULT_CLAUDE_CLI_MODEL,
+  "claude-sonnet-5-6",
+  "claude-opus-5-6",
   "claude-sonnet-5-5",
   "claude-opus-5-5",
   "claude-fable-5-2",
