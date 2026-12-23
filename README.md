@@ -85,6 +85,7 @@ Sign-in uses JobOps accounts by default, and can also use Google, GitHub, or any
 | Golang Jobs | Go developers |
 | Seek | Australia/NZ (via Apify) |
 | EuroJobs | IT roles in Europe |
+| [The Jobs API](https://thejobsapi.com) | US, Canada, UK, Australia, Germany (paid API key, free trial) |
 | WUZZUF | Egypt (Job Board) |
 | Khamsat | Egypt (Freelance) |
 
