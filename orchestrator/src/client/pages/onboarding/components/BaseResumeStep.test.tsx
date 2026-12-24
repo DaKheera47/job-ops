@@ -39,6 +39,32 @@ describe("BaseResumeStep", () => {
     vi.useRealTimers();
   });
 
+  it("explains OpenRouter limits before upload and only offers JSON when available", () => {
+    const { rerender } = render(
+      <BaseResumeStep {...defaultProps} selectedProvider="openrouter" />,
+    );
+
+    expect(
+      screen.getByText(/OpenRouter.*rate or credit limits/i),
+    ).toBeVisible();
+    expect(screen.getByText(/skip the AI step/i)).toBeVisible();
+
+    rerender(
+      <BaseResumeStep
+        {...defaultProps}
+        allowReactiveResume={false}
+        selectedProvider="openrouter"
+      />,
+    );
+    expect(
+      screen.getByText(/OpenRouter.*rate or credit limits/i),
+    ).toBeVisible();
+    expect(screen.queryByText(/Reactive Resume JSON/i)).not.toBeInTheDocument();
+
+    rerender(<BaseResumeStep {...defaultProps} selectedProvider="ollama" />);
+    expect(screen.queryByText(/OpenRouter/i)).not.toBeInTheDocument();
+  });
+
   it("shows optimistic resume import progress while a file import is running", () => {
     vi.useFakeTimers();
 

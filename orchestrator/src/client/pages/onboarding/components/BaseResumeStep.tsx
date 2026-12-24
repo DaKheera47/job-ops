@@ -257,6 +257,15 @@ export const BaseResumeStep: React.FC<{
                 <p className="text-sm text-muted-foreground">
                   {uploadDescription}
                 </p>
+                {selectedProvider === "openrouter" && (
+                  <p className="text-sm text-muted-foreground">
+                    OpenRouter rate or credit limits can interrupt PDF and DOCX
+                    imports.
+                    {allowReactiveResume
+                      ? " Upload a Reactive Resume JSON export to skip the AI step."
+                      : " Check your OpenRouter usage before retrying."}
+                  </p>
+                )}
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-3">
