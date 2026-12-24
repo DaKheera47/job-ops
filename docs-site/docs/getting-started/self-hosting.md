@@ -155,6 +155,8 @@ The onboarding flow saves three durable setup decisions:
 3. **LLM provider**: Choose OpenRouter by default, or connect another supported hosted or local provider such as Atlas Cloud or a LiteLLM proxy. The step completes only after the server verifies and persists the connection.
 4. **Resume review**: Upload a PDF/DOCX/Reactive Resume JSON, or connect Reactive Resume. JobOps shows the parsed resume and requires confirmation of the current document before setup completes.
 
+OpenRouter rate or credit limits can interrupt PDF and DOCX imports. If you have a Reactive Resume JSON export, upload it directly to skip the AI step during import.
+
 Search terms are not part of onboarding. Choose or edit them when starting your first run.
 
 Settings and user accounts are saved to the local database. If you are upgrading an older single-user install, JobOps migrates existing rows into one default private workspace. When `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` are present during that migration, they seed the first system admin account; otherwise onboarding requires first-run account setup before private APIs are usable.
