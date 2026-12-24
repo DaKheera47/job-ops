@@ -66,16 +66,19 @@ describe("extractor deployment config", () => {
     );
   });
 
-  it("ships the EuroJobs extractor in Docker runtime images", async () => {
+  it.each([
+    "eurojobs",
+    "cerulean",
+  ])("ships the %s extractor in Docker runtime images", async (source) => {
     const dockerfile = await readFile(resolve(process.cwd(), "../Dockerfile"), {
       encoding: "utf8",
     });
 
     expect(dockerfile).toContain(
-      "COPY extractors/eurojobs/package*.json ./extractors/eurojobs/",
+      `COPY extractors/${source}/package*.json ./extractors/${source}/`,
     );
     expect(dockerfile).toContain(
-      "COPY extractors/eurojobs ./extractors/eurojobs",
+      `COPY extractors/${source} ./extractors/${source}`,
     );
   });
 
@@ -139,14 +142,17 @@ describe("extractor deployment config", () => {
     expect(composeFile).toContain("target: /app/extractors/freehire/src");
   });
 
-  it("syncs the EuroJobs extractor in compose development mode", async () => {
+  it.each([
+    "eurojobs",
+    "cerulean",
+  ])("syncs the %s extractor in compose development mode", async (source) => {
     const composeFile = await readFile(
       resolve(process.cwd(), "../docker-compose.yml"),
       { encoding: "utf8" },
     );
 
-    expect(composeFile).toContain("path: ./extractors/eurojobs/src");
-    expect(composeFile).toContain("target: /app/extractors/eurojobs/src");
+    expect(composeFile).toContain(`path: ./extractors/${source}/src`);
+    expect(composeFile).toContain(`target: /app/extractors/${source}/src`);
   });
 
   it("syncs the Workday career board package in compose development mode", async () => {
