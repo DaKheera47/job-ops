@@ -303,7 +303,8 @@ export const getEnabledSources = (
       (source === "ukvisajobs" && hasUkVisaJobsAuth) ||
       (source === "adzuna" && hasAdzunaAuth) ||
       (source === "seek" && hasApifyToken) ||
-      (source === "thejobsapi" && hasTheJobsApiKey)
+      (source === "thejobsapi" &&
+        (settings.thejobsapiSample || hasTheJobsApiKey))
     ) {
       enabled.push(source);
     }

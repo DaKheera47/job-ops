@@ -156,8 +156,15 @@ const HEALTH_PROBE_CONFIG_BY_SOURCE: Record<
     },
   },
   thejobsapi: {
-    searchTerm: DEFAULT_HEALTH_SEARCH_TERM,
-    selectedCountry: DEFAULT_HEALTH_SELECTED_COUNTRY,
+    // A shared sample may have no matches for the standard probe title.
+    searchTerm:
+      process.env.THEJOBSAPI_MODE?.trim() === "sample"
+        ? ""
+        : DEFAULT_HEALTH_SEARCH_TERM,
+    selectedCountry:
+      process.env.THEJOBSAPI_MODE?.trim() === "sample"
+        ? "united states"
+        : DEFAULT_HEALTH_SELECTED_COUNTRY,
     settings: {
       jobspyResultsWanted: "1",
     },

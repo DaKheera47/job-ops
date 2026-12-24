@@ -2,6 +2,7 @@ import { getCountryIso2Code } from "@shared/location-support.js";
 import type { CreateJobInput } from "@shared/types/jobs";
 
 const THEJOBSAPI_JOBS_URL = "https://api.thejobsapi.com/v1/jobs";
+const SAMPLE_URL = "https://api.thejobsapi.com/v1/demo/jobs";
 const THEJOBSAPI_KEYS_URL = "https://thejobsapi.com/dashboard/keys";
 const THEJOBSAPI_PRICING_URL = "https://thejobsapi.com/pricing";
 const THEJOBSAPI_SIGN_UP_URL = "https://thejobsapi.com/sign-up";
@@ -33,10 +34,12 @@ export interface TheJobsApiProgressEvent {
   termTotal: number;
   searchTerm: string;
   jobsFoundTerm?: number;
+  sampleSize?: number;
 }
 
 export interface RunTheJobsApiOptions {
   apiKey?: string;
+  sample?: boolean;
   searchTerms?: string[];
   selectedCountry?: string;
   locations?: string[];
@@ -60,6 +63,7 @@ export interface TheJobsApiResult {
 export interface TheJobsApiPage {
   jobs: CreateJobInput[];
   rowCount: number;
+  sampleSize?: number;
   nextCursor: string | undefined;
 }
 
@@ -219,6 +223,7 @@ export function mapTheJobsApiJob(
   const places = (Array.isArray(row.locations) ? row.locations : [])
     .map(asRecord)
     .filter((place): place is UnknownRecord => Boolean(place));
+  const wantedState = preferredCity?.split(",")[1]?.trim().toUpperCase();
   const wantedCity = preferredCity
     ? foldForMatch(preferredCity.split(",")[0])
     : undefined;
@@ -226,7 +231,13 @@ export function mapTheJobsApiJob(
     (wantedCity
       ? places.find((candidate) => {
           const city = asString(candidate.city);
-          return city ? foldForMatch(city) === wantedCity : false;
+          return (
+            city &&
+            foldForMatch(city) === wantedCity &&
+            (!wantedState ||
+              !candidate.state ||
+              asString(candidate.state)?.toUpperCase() === wantedState)
+          );
         })
       : undefined) ??
     places[0] ??
@@ -283,6 +294,7 @@ export function mapTheJobsApiJob(
 }
 
 export function buildTheJobsApiSearchUrl(args: {
+  sample?: boolean;
   searchTerm: string;
   countryCode: string;
   location?: string;
@@ -290,11 +302,14 @@ export function buildTheJobsApiSearchUrl(args: {
   limit: number;
   cursor?: string;
 }): URL {
-  const url = new URL(THEJOBSAPI_JOBS_URL);
+  const url = new URL(args.sample ? SAMPLE_URL : THEJOBSAPI_JOBS_URL);
   // Pipeline terms are job titles; matching descriptions too pulls in off-role postings.
-  url.searchParams.set("title", args.searchTerm);
-  url.searchParams.set("country", args.countryCode);
-  if (args.location) url.searchParams.set("city", args.location);
+  if (args.searchTerm) url.searchParams.set("title", args.searchTerm);
+  if (!args.sample) {
+    url.searchParams.set("country", args.countryCode);
+    if (args.location) url.searchParams.set("city", args.location);
+    url.searchParams.set("description", "text");
+  }
 
   // The API only filters remote in or out; hybrid and onsite are filtered locally.
   const types = args.workplaceTypes ?? [];
@@ -306,7 +321,6 @@ export function buildTheJobsApiSearchUrl(args: {
     }
   }
 
-  url.searchParams.set("description", "text");
   url.searchParams.set(
     "limit",
     String(
@@ -382,7 +396,26 @@ async function toRequestError(
   }
 }
 
+// The demo endpoint has no city parameter. Match all selected cities against
+// the same page instead of downloading the sample again for every city.
+function sampleCity(row: unknown, cities: string[]): string | undefined {
+  const locations = asRecord(row)?.locations;
+  if (!Array.isArray(locations)) return;
+  return cities.find((location) => {
+    const [city, state] = location.split(",").map(foldForMatch);
+    return locations.some((place) => {
+      const value = asRecord(place);
+      return (
+        foldForMatch(asString(value?.city) ?? "") === city &&
+        (!state || foldForMatch(asString(value?.state) ?? "") === state)
+      );
+    });
+  });
+}
+
 export async function fetchTheJobsApiPage(options: {
+  sampleCities?: string[];
+  sample?: boolean;
   apiKey: string;
   searchTerm: string;
   countryCode: string;
@@ -400,7 +433,9 @@ export async function fetchTheJobsApiPage(options: {
       {
         headers: {
           Accept: "application/json",
-          Authorization: `Bearer ${options.apiKey}`,
+          ...(options.sample
+            ? {}
+            : { Authorization: `Bearer ${options.apiKey}` }),
         },
         signal: AbortSignal.timeout(options.timeoutMs ?? 20_000),
       },
@@ -413,6 +448,17 @@ export async function fetchTheJobsApiPage(options: {
         ? "The Jobs API request timed out"
         : "The Jobs API could not be reached",
       true,
+    );
+  }
+  if (
+    options.sample &&
+    !response.ok &&
+    response.status < 500 &&
+    response.status !== 429
+  ) {
+    throw new TheJobsApiRequestError(
+      `The Jobs API sample request failed (HTTP ${response.status})`,
+      false,
     );
   }
   if (!response.ok) throw await toRequestError(response, options.countryCode);
@@ -431,17 +477,29 @@ export async function fetchTheJobsApiPage(options: {
   }
 
   const jobs = payload.jobs
-    .map((row) => mapTheJobsApiJob(row, options.location))
+    .map((row) => {
+      if (options.sample && options.sampleCities?.length) {
+        const match = sampleCity(row, options.sampleCities);
+        return match ? mapTheJobsApiJob(row, match) : null;
+      }
+      return mapTheJobsApiJob(row, options.location);
+    })
     .filter((job): job is CreateJobInput => Boolean(job));
-  if (payload.jobs.length > 0 && jobs.length === 0) {
+  if (
+    !options.sampleCities?.length &&
+    payload.jobs.length > 0 &&
+    jobs.length === 0
+  ) {
     // A changed field would otherwise make every job unmappable, silently.
     console.warn(
       `The Jobs API returned ${payload.jobs.length} jobs for "${options.searchTerm}" but none could be mapped`,
     );
   }
 
+  const size = options.sample ? asRecord(payload.sample)?.size : undefined;
   return {
     jobs,
+    ...(typeof size === "number" ? { sampleSize: size } : {}),
     rowCount: payload.jobs.length,
     nextCursor: asId(payload.next_cursor),
   };
@@ -459,8 +517,8 @@ function matchesWorkplaceTypes(
 export async function runTheJobsApi(
   options: RunTheJobsApiOptions = {},
 ): Promise<TheJobsApiResult> {
-  const apiKey = options.apiKey?.trim();
-  if (!apiKey) {
+  const apiKey = options.sample ? "" : (options.apiKey?.trim() ?? "");
+  if (!options.sample && !apiKey) {
     return {
       success: false,
       jobs: [],
@@ -468,7 +526,7 @@ export async function runTheJobsApi(
     };
   }
   // fetch rejects such a key with an error that quotes it.
-  if (!/^[\x21-\x7e]+$/.test(apiKey)) {
+  if (!options.sample && !/^[\x21-\x7e]+$/.test(apiKey)) {
     return {
       success: false,
       jobs: [],
@@ -477,6 +535,13 @@ export async function runTheJobsApi(
   }
 
   const countryCode = getTheJobsApiCountryCode(options.selectedCountry);
+  if (options.sample && countryCode !== "US") {
+    return {
+      success: false,
+      jobs: [],
+      error: "The free sample covers United States jobs only.",
+    };
+  }
   if (!countryCode) {
     return {
       success: false,
@@ -487,7 +552,9 @@ export async function runTheJobsApi(
 
   const searchTerms = options.searchTerms?.length
     ? options.searchTerms
-    : ["software engineer"];
+    : options.sample
+      ? [""]
+      : ["software engineer"];
   const maxJobsPerTerm = Number.isFinite(options.maxJobsPerTerm)
     ? Math.max(1, Math.floor(options.maxJobsPerTerm as number))
     : 50;
@@ -495,9 +562,8 @@ export async function runTheJobsApi(
   const cities = (options.locations ?? [])
     .map((location) => location.trim())
     .filter((location) => location && !getCountryIso2Code(location));
-  const locations: Array<string | undefined> = cities.length
-    ? cities
-    : [undefined];
+  const locations: Array<string | undefined> =
+    !options.sample && cities.length ? cities : [undefined];
   const retryDelayMs = options.retryDelayMs ?? 1_000;
   const sleep =
     options.sleep ??
@@ -532,6 +598,7 @@ export async function runTheJobsApi(
       });
 
       let jobsFoundTerm = 0;
+      let sampleSize: number | undefined;
       let remaining = maxJobsPerTerm;
       for (const [cityIndex, location] of locations.entries()) {
         if (remaining <= 0) break;
@@ -574,6 +641,8 @@ export async function runTheJobsApi(
 
             const page = await fetchPageWithRetry({
               apiKey,
+              sample: options.sample,
+              sampleCities: options.sample ? cities : undefined,
               searchTerm,
               countryCode,
               location,
@@ -585,6 +654,7 @@ export async function runTheJobsApi(
             });
 
             if (!page) return finish();
+            sampleSize = page.sampleSize ?? sampleSize;
             // Duplicates and filtered rows also count against the plan.
             const rows = page.jobs.slice(0, allowance);
             allowance -= page.rowCount;
@@ -600,7 +670,8 @@ export async function runTheJobsApi(
             }
 
             // Unmappable jobs still count against the plan, so stop paging.
-            if (page.rowCount > 0 && page.jobs.length === 0) break;
+            if (!options.sample && page.rowCount > 0 && page.jobs.length === 0)
+              break;
             if (!page.nextCursor || page.nextCursor === cursor) break;
             cursor = page.nextCursor;
           }
@@ -627,6 +698,7 @@ export async function runTheJobsApi(
         termTotal: searchTerms.length,
         searchTerm,
         jobsFoundTerm,
+        ...(sampleSize === undefined ? {} : { sampleSize }),
       });
     }
 

@@ -44,7 +44,10 @@ describe("orchestrator utils", () => {
     expect(getEnabledSources(withoutToken)).not.toContain("seek");
   });
 
-  it("enables the jobs api only when its key is configured", () => {
+  it("enables the jobs api with a key or explicit sample access", () => {
+    expect(
+      getEnabledSources(createAppSettings({ thejobsapiSample: true })),
+    ).toContain("thejobsapi");
     const withKey = createAppSettings({ thejobsapiKeyHint: "tja_" });
     const withoutKey = createAppSettings({ thejobsapiKeyHint: null });
     expect(getEnabledSources(withKey)).toContain("thejobsapi");

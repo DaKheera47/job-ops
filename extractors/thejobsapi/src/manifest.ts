@@ -10,6 +10,10 @@ import {
 } from "./run";
 
 function toProgress(event: TheJobsApiProgressEvent): ExtractorProgressEvent {
+  const sample =
+    event.sampleSize === undefined
+      ? ""
+      : ` (sample of ${event.sampleSize} US jobs)`;
   const complete = event.type === "term_complete";
   return {
     phase: "list",
@@ -19,7 +23,7 @@ function toProgress(event: TheJobsApiProgressEvent): ExtractorProgressEvent {
     jobPagesEnqueued: complete ? event.jobsFoundTerm : undefined,
     jobPagesProcessed: complete ? event.jobsFoundTerm : undefined,
     detail: complete
-      ? `The Jobs API: completed ${event.termIndex}/${event.termTotal} (${event.searchTerm}) with ${event.jobsFoundTerm ?? 0} jobs`
+      ? `The Jobs API: completed ${event.termIndex}/${event.termTotal} (${event.searchTerm}) with ${event.jobsFoundTerm ?? 0} jobs${sample}`
       : `The Jobs API: term ${event.termIndex}/${event.termTotal} (${event.searchTerm})`,
   };
 }
@@ -41,22 +45,39 @@ function parseWorkplaceTypes(
   }
 }
 
+const mode = process.env.THEJOBSAPI_MODE?.trim() || "account";
+const sample = mode === "sample";
+
 export const manifest: ExtractorManifest = {
   id: "thejobsapi",
-  displayName: "The Jobs API",
+  displayName: sample ? "The Jobs API (US sample)" : "The Jobs API",
   providesSources: ["thejobsapi"],
-  requiredEnvVars: ["THEJOBSAPI_KEY"],
+  requiredEnvVars: sample ? [] : ["THEJOBSAPI_KEY"],
   locationCapabilities: {
-    thejobsapi: { supportedCountryKeys: THEJOBSAPI_SUPPORTED_COUNTRY_KEYS },
+    thejobsapi: {
+      supportedCountryKeys: sample
+        ? ["united states"]
+        : THEJOBSAPI_SUPPORTED_COUNTRY_KEYS,
+    },
   },
   async run(context) {
     if (context.shouldCancel?.()) return { success: true, jobs: [] };
 
+    if (!sample && mode !== "account") {
+      return {
+        success: false,
+        jobs: [],
+        error: "Set THEJOBSAPI_MODE to sample or account.",
+      };
+    }
     const parsedLimit = context.settings.jobspyResultsWanted
       ? Number.parseInt(context.settings.jobspyResultsWanted, 10)
       : Number.NaN;
     const result = await runTheJobsApi({
-      apiKey: context.settings.thejobsapiKey ?? process.env.THEJOBSAPI_KEY,
+      sample,
+      apiKey: sample
+        ? undefined
+        : (context.settings.thejobsapiKey ?? process.env.THEJOBSAPI_KEY),
       searchTerms: context.searchTerms,
       selectedCountry: context.selectedCountry,
       locations: resolveSearchCities({

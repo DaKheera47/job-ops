@@ -517,3 +517,68 @@ describe("The Jobs API extractor", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("free sample", () => {
+  it("uses only the US demo endpoint even with a saved key", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ jobs: [], sample: { size: 431 }, next_cursor: "day.1" }),
+      )
+      .mockResolvedValueOnce(page([row(1)]));
+    const progress = vi.fn();
+    const result = await run(fetchMock, {
+      sample: true,
+      selectedCountry: "united states",
+      workplaceTypes: ["remote"],
+      onProgress: progress,
+    });
+    expect(result.success).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetchMock.mock.calls) {
+      expect(url.origin + url.pathname).toBe(
+        "https://api.thejobsapi.com/v1/demo/jobs",
+      );
+      expect(new Headers(init.headers).has("authorization")).toBe(false);
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        title: "engineer",
+        remote: "true",
+        limit: "50",
+        ...(url.searchParams.has("cursor") ? { cursor: "day.1" } : {}),
+      });
+    }
+    expect(params(fetchMock.mock.calls[1]).get("cursor")).toBe("day.1");
+    expect(progress).toHaveBeenCalledWith(
+      expect.objectContaining({ sampleSize: 431 }),
+    );
+  });
+  it("filters namesake cities locally and follows a cursor after a filtered page", async () => {
+    const place = (id: number, state: string) =>
+      row(id, { locations: [{ city: "Portland", state, country: "US" }] });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(page([place(1, "ME")], "d.1"))
+      .mockResolvedValueOnce(page([place(2, "OR")]));
+    const result = await run(fetchMock, {
+      sample: true,
+      selectedCountry: "united states",
+      locations: ["Portland, OR"],
+    });
+    expect(result.jobs.map((job) => job.jobUrl)).toEqual([
+      "https://careers.acme.example/jobs/2",
+    ]);
+    expect(params(fetchMock.mock.calls[0]).has("city")).toBe(false);
+  });
+  it("never widens unsupported sample searches or falls back to a key", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}, 403));
+    expect((await run(fetchMock, { sample: true })).success).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const failed = await run(fetchMock, {
+      sample: true,
+      apiKey: undefined,
+      selectedCountry: "united states",
+    });
+    expect(failed.error).toContain("403");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

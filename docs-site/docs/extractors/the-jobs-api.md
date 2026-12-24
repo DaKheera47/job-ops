@@ -1,7 +1,7 @@
 ---
 id: the-jobs-api
 title: The Jobs API Extractor
-description: Keyed job search for the United States, Canada, the United Kingdom, Australia and Germany through The Jobs API, integrated into automatic pipeline runs.
+description: Free US sample and account search for the United States, Canada, the United Kingdom, Australia and Germany through The Jobs API, integrated into automatic pipeline runs.
 sidebar_position: 12
 ---
 
@@ -11,7 +11,7 @@ Original website: [The Jobs API](https://thejobsapi.com)
 
 This extractor searches [The Jobs API](https://thejobsapi.com/docs/jobs) with `GET https://api.thejobsapi.com/v1/jobs` and maps the results into job-ops. Each job arrives with its full description, so there is no second request per job.
 
-The Jobs API is a paid service with a [14-day free trial](https://thejobsapi.com/sign-up) (10,000 jobs and 10,000 requests, no card needed). The source is optional and stays hidden until `THEJOBSAPI_KEY` is set.
+The source stays hidden until you enable the sample or configure an account key.
 
 API reference: [The Jobs API docs](https://thejobsapi.com/docs)
 
@@ -20,6 +20,16 @@ API reference: [The Jobs API docs](https://thejobsapi.com/docs)
 The Jobs API collects postings from employers' own applicant tracking systems and careers pages in five countries. It returns the link to the original posting, structured city, region and country fields, the work arrangement, and the salary when the employer states one, without browser automation.
 
 ## How to use it
+
+### Try with free sample jobs
+
+Set `THEJOBSAPI_MODE=sample` in the server environment and restart job-ops. In **Jobs > Find jobs**, select **United States** and **The Jobs API**. Try one title and leave Cities blank for the widest search.
+
+The [shared sample](https://thejobsapi.com/docs#us-preview) contains 500 US jobs refreshed daily at midnight UTC. This server setting applies to all workspaces. It sends no key, even if one is saved. Title matching uses plain text. The extractor filters cities locally within the requested results, so a narrow search can be empty. Use a state code to distinguish namesakes, for example `Portland, OR`. The health check requests one sample job.
+
+### Connect your account
+
+Leave `THEJOBSAPI_MODE=account` (the default) for full search. The free 14-day trial needs no card. Continuing after the trial requires a subscription.
 
 1. [Start a free trial](https://thejobsapi.com/sign-up) or choose a plan on the [pricing page](https://thejobsapi.com/pricing), then create a key on the [API keys page](https://thejobsapi.com/dashboard/keys).
 2. Add it to your `.env` and restart job-ops:
@@ -44,13 +54,13 @@ Defaults and constraints:
 
 On the trial and the monthly plans, every request and every job returned counts against the plan. The smallest plan is $15 a month for 10,000 jobs and 5,000 requests; check the [pricing page](https://thejobsapi.com/pricing) for current prices.
 
-The extractor counts every returned record against the limit for that term, including duplicates and jobs excluded by local filters. It requests up to 100 jobs at a time and makes at most 5 requests per term and city, including retries. A run with 3 search terms, no city and a result limit of 50 uses at most 150 jobs. The health check at `GET /api/thejobsapi/health` searches the UK for up to one job. A key limited to a different country may fail the probe even if a search in that country works.
+The extractor counts every returned record against the limit for that term, including duplicates and jobs excluded by local filters. It requests up to 100 jobs at a time and makes at most 5 requests per term and city, including retries. A run with 3 search terms, no city and a result limit of 50 uses at most 150 jobs. In account mode the health check at `GET /api/thejobsapi/health` searches the UK for up to one job. A key limited to a different country may fail the probe even if a search in that country works.
 
 ## Common problems
 
 ### The Jobs API does not appear under Sources
 
-- Check that `THEJOBSAPI_KEY` is set and job-ops has been restarted. The source is gated on the key being present.
+- Check the server mode and restart job-ops. Account mode requires `THEJOBSAPI_KEY`. Sample mode supports only the United States.
 - Check that the selected country is one of the five supported countries.
 
 ### The run reports a rejected key, an ended trial or a plan limit

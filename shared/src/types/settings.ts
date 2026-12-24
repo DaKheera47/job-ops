@@ -326,6 +326,7 @@ export interface AppSettings {
   adzunaAppKeyHint: string | null;
   apifyTokenHint: string | null;
   thejobsapiKeyHint: string | null;
+  thejobsapiSample?: boolean;
   webhookSecretHint: string | null;
 
   // Computed:
