@@ -268,6 +268,7 @@ export interface AppSettings {
   seekMaxJobsPerTerm: Resolved<number>;
   naukriMaxJobsPerTerm: Resolved<number>;
   jobindexMaxJobsPerTerm: Resolved<number>;
+  robotaMaxJobs: Resolved<number>;
   searchTerms: Resolved<string[]>;
   workplaceTypes: Resolved<Array<"remote" | "hybrid" | "onsite">>;
   onboardingProfileCompleted: Resolved<boolean>;
