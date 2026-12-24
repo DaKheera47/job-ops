@@ -1,5 +1,9 @@
+import fs from "node:fs";
+import path from "node:path";
 import { CamoufoxFetcher } from "@camoufox/camoufox";
 import { downloadMmdb } from "@camoufox/camoufox/dist/geolocation.js";
+import { LAUNCH_FILE, OS_NAME } from "@camoufox/camoufox/dist/paths.js";
+import { camoufoxPath, launchPath } from "@camoufox/camoufox/dist/pkgman.js";
 
 const githubToken = process.env.GITHUB_TOKEN?.trim() || "";
 const originalFetch = globalThis.fetch;
@@ -51,4 +55,19 @@ if (githubToken) {
 }
 
 await (await new CamoufoxFetcher().init()).install();
+
+// Camoufox 159.0-beta.46 and later name the Linux executable `camoucat-bin`,
+// but @camoufox/camoufox still launches `camoufox-bin`.
+if (OS_NAME === "lin") {
+  const expected = path.join(camoufoxPath(), LAUNCH_FILE[OS_NAME]);
+  const renamed = path.join(camoufoxPath(), "camoucat-bin");
+  if (!fs.existsSync(expected) && fs.existsSync(renamed)) {
+    fs.symlinkSync(path.basename(renamed), expected);
+    console.log(`Linked ${expected} to ${path.basename(renamed)}.`);
+  }
+}
+
+// Throws if the executable is missing, so a broken image fails to build.
+console.log(`Camoufox executable: ${launchPath()}`);
+
 await downloadMmdb();
