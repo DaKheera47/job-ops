@@ -39,6 +39,9 @@ const toDateKey = (value: Date) => {
   return `${year}-${month}-${day}`;
 };
 
+// A bare YYYY-MM-DD parses as UTC midnight, but the buckets use local dates.
+const fromDateKey = (key: string) => new Date(`${key}T00:00:00`);
+
 const buildApplicationsPerDay = (
   appliedAt: Array<string | null>,
   daysToShow: number,
@@ -171,13 +174,12 @@ export function ApplicationsPerDayChart({
                 axisLine={false}
                 tickMargin={8}
                 minTickGap={32}
-                tickFormatter={(value) => {
-                  const date = new Date(value);
-                  return date.toLocaleDateString("en-GB", {
+                tickFormatter={(value) =>
+                  fromDateKey(value).toLocaleDateString("en-GB", {
                     month: "short",
                     day: "numeric",
-                  });
-                }}
+                  })
+                }
               />
               <ChartTooltip
                 cursor={{ fill: "var(--chart-1)", opacity: 0.3 }}
@@ -186,7 +188,7 @@ export function ApplicationsPerDayChart({
                     className="w-[160px]"
                     nameKey="applications"
                     labelFormatter={(value) =>
-                      new Date(value as string).toLocaleDateString("en-GB", {
+                      fromDateKey(value as string).toLocaleDateString("en-GB", {
                         month: "short",
                         day: "numeric",
                         year: "numeric",

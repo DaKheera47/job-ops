@@ -31,10 +31,12 @@ vi.mock("@/components/ui/chart", () => ({
   ChartContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="chart-container">{children}</div>
   ),
-  ChartTooltip: () => <div data-testid="chart-tooltip">Tooltip</div>,
-  ChartTooltipContent: () => (
-    <div data-testid="chart-tooltip-content">TooltipContent</div>
-  ),
+  ChartTooltip: ({ content }: { content: React.ReactNode }) => content,
+  ChartTooltipContent: ({
+    labelFormatter,
+  }: {
+    labelFormatter: (date: string) => string;
+  }) => <div data-testid="chart-tooltip">{labelFormatter("2025-01-15")}</div>,
 }));
 
 vi.mock("recharts", () => ({
@@ -43,7 +45,9 @@ vi.mock("recharts", () => ({
   ),
   Bar: () => <div data-testid="bar">Bar</div>,
   CartesianGrid: () => <div data-testid="cartesian-grid">Grid</div>,
-  XAxis: () => <div data-testid="x-axis">XAxis</div>,
+  XAxis: ({ tickFormatter }: { tickFormatter: (date: string) => string }) => (
+    <div data-testid="x-axis">{tickFormatter("2025-01-15")}</div>
+  ),
 }));
 
 vi.mock("lucide-react", () => ({
@@ -52,7 +56,8 @@ vi.mock("lucide-react", () => ({
 }));
 
 describe("ApplicationsPerDayChart - Edge Cases", () => {
-  const mockDate = new Date("2025-01-15T12:00:00Z");
+  const mockDate = new Date(2025, 0, 15, 12);
+  const januaryMidnight = (day: number) => new Date(2025, 0, day).toISOString();
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -61,6 +66,22 @@ describe("ApplicationsPerDayChart - Edge Cases", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("keeps the calendar day on the axis and in the tooltip", () => {
+    render(
+      <ApplicationsPerDayChart
+        appliedAt={[januaryMidnight(15)]}
+        isLoading={false}
+        error={null}
+        daysToShow={1}
+      />,
+    );
+
+    expect(screen.getByTestId("x-axis")).toHaveTextContent("15 Jan");
+    expect(screen.getByTestId("chart-tooltip")).toHaveTextContent(
+      "15 Jan 2025",
+    );
   });
 
   describe("Empty and Null Data", () => {
@@ -140,7 +161,7 @@ describe("ApplicationsPerDayChart - Edge Cases", () => {
   describe("Date Range Filtering", () => {
     it("filters out dates before the start of range", () => {
       const today = mockDate.toISOString();
-      const oldDate = "2025-01-01T00:00:00Z"; // Before 7-day window
+      const oldDate = januaryMidnight(1); // Before 7-day window
       render(
         <ApplicationsPerDayChart
           appliedAt={[oldDate, today, today]}
@@ -155,7 +176,7 @@ describe("ApplicationsPerDayChart - Edge Cases", () => {
 
     it("filters out dates after the end of range (future dates)", () => {
       const today = mockDate.toISOString();
-      const futureDate = "2025-01-20T00:00:00Z"; // After today
+      const futureDate = januaryMidnight(20); // After today
       render(
         <ApplicationsPerDayChart
           appliedAt={[today, futureDate, today]}
@@ -170,7 +191,7 @@ describe("ApplicationsPerDayChart - Edge Cases", () => {
 
     it("handles single day range (daysToShow=1)", () => {
       const today = mockDate.toISOString();
-      const yesterday = "2025-01-14T00:00:00Z";
+      const yesterday = januaryMidnight(14);
       render(
         <ApplicationsPerDayChart
           appliedAt={[today, yesterday, today]}
@@ -202,9 +223,9 @@ describe("ApplicationsPerDayChart - Edge Cases", () => {
 
     it("shows up trend when first half is 0 but second half has activity", () => {
       const dates = [
-        "2025-01-15T00:00:00Z", // Today (second half)
-        "2025-01-15T00:00:00Z",
-        "2025-01-15T00:00:00Z",
+        januaryMidnight(15), // Today (second half)
+        januaryMidnight(15),
+        januaryMidnight(15),
       ];
       render(
         <ApplicationsPerDayChart
@@ -219,12 +240,11 @@ describe("ApplicationsPerDayChart - Edge Cases", () => {
     });
 
     it("calculates trend percentage correctly for positive trend", () => {
-      // First half: 1 app per day avg, Second half: 3 apps per day avg = 200% increase
       const dates = [
-        "2025-01-09T00:00:00Z", // First half
-        "2025-01-15T00:00:00Z", // Second half
-        "2025-01-15T00:00:00Z",
-        "2025-01-15T00:00:00Z",
+        januaryMidnight(9), // First half
+        januaryMidnight(15), // Second half
+        januaryMidnight(15),
+        januaryMidnight(15),
       ];
       render(
         <ApplicationsPerDayChart
@@ -241,10 +261,10 @@ describe("ApplicationsPerDayChart - Edge Cases", () => {
     it("shows down trend for significant negative trend", () => {
       // First half: high activity, Second half: low activity
       const dates = [
-        "2025-01-09T00:00:00Z", // First half - 3 apps
-        "2025-01-09T00:00:00Z",
-        "2025-01-09T00:00:00Z",
-        "2025-01-15T00:00:00Z", // Second half - 1 app
+        januaryMidnight(9), // First half - 3 apps
+        januaryMidnight(9),
+        januaryMidnight(9),
+        januaryMidnight(15), // Second half - 1 app
       ];
       render(
         <ApplicationsPerDayChart
@@ -323,13 +343,13 @@ describe("ApplicationsPerDayChart - Edge Cases", () => {
 
     it("handles applications spread across different days in range", () => {
       const dates = [
-        "2025-01-09T00:00:00Z",
-        "2025-01-10T00:00:00Z",
-        "2025-01-10T00:00:00Z",
-        "2025-01-11T00:00:00Z",
-        "2025-01-11T00:00:00Z",
-        "2025-01-11T00:00:00Z",
-        "2025-01-15T00:00:00Z",
+        januaryMidnight(9),
+        januaryMidnight(10),
+        januaryMidnight(10),
+        januaryMidnight(11),
+        januaryMidnight(11),
+        januaryMidnight(11),
+        januaryMidnight(15),
       ];
       render(
         <ApplicationsPerDayChart
