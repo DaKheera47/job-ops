@@ -819,6 +819,27 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(saveButton).toBeEnabled());
   });
 
+  it("saves the preference to skip automatic resume tailoring when moving to Ready", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(baseSettings);
+    renderPage();
+    await openDisplaySection();
+
+    fireEvent.click(
+      screen.getByLabelText(
+        /generate a tailored resume when moving jobs to ready/i,
+      ),
+    );
+    const saveButton = getSaveButton();
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    fireEvent.click(saveButton);
+
+    await waitFor(() =>
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ autoTailorOnMoveToReady: false }),
+      ),
+    );
+  });
+
   it("allows saving when Reactive Resume credentials are present", async () => {
     const settingsWithRxResumeAuth = createAppSettings({
       rxresumeApiKeyHint: "api_",

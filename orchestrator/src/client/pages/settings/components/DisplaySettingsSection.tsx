@@ -23,6 +23,7 @@ export const DisplaySettingsSection: React.FC<DisplaySettingsSectionProps> = ({
     showSponsorInfo,
     renderMarkdownInJobDescriptions,
     autoTailorOnManualImport,
+    autoTailorOnMoveToReady,
   } = values;
   const { control } = useFormContext<UpdateSettingsInput>();
 
@@ -130,6 +131,42 @@ export const DisplaySettingsSection: React.FC<DisplaySettingsSectionProps> = ({
               and have a tailored resume PDF generated. Turn off to save LLM
               tokens and tailor later from the job detail view. You can override
               this per import in the review step.
+            </p>
+          </div>
+        </div>
+
+        <Separator />
+
+        <div className="flex items-start space-x-3">
+          <Controller
+            name="autoTailorOnMoveToReady"
+            control={control}
+            render={({ field }) => (
+              <Checkbox
+                id="autoTailorOnMoveToReady"
+                checked={field.value ?? autoTailorOnMoveToReady.default}
+                onCheckedChange={(checked) => {
+                  field.onChange(
+                    checked === "indeterminate" ? null : checked === true,
+                  );
+                }}
+                disabled={isLoading || isSaving}
+              />
+            )}
+          />
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="autoTailorOnMoveToReady"
+              className="text-sm font-medium leading-none cursor-pointer"
+            >
+              Generate a tailored resume when moving jobs to Ready
+            </label>
+            <p className="text-xs text-muted-foreground">
+              When enabled, moving a discovered job to Ready uses AI to tailor
+              its summary and selected projects, then generates a resume PDF.
+              Turn this off to skip those automatic AI and PDF steps and use
+              your own resume instead. You can still tailor or generate a PDF
+              manually from the job.
             </p>
           </div>
         </div>

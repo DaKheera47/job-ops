@@ -2,12 +2,14 @@ import { AppError, type AppErrorCode, badRequest } from "@infra/errors";
 import { isDemoMode } from "@server/config/demo";
 import { processJob } from "@server/pipeline/index";
 import * as jobsRepo from "@server/repositories/jobs";
+import { getSetting } from "@server/repositories/settings";
 import {
   simulateProcessJob,
   simulateRescoreJob,
 } from "@server/services/demo-simulator";
 import { getProfile } from "@server/services/profile";
 import { scoreJobSuitability } from "@server/services/scorer";
+import { settingsRegistry } from "@shared/settings-registry";
 import type { JobAction, JobActionResult, JobStatus } from "@shared/types";
 
 const SKIPPABLE_STATUSES: ReadonlySet<JobStatus> = new Set([
@@ -57,6 +59,8 @@ const STATUS_BY_APP_ERROR_CODE: Record<AppErrorCode, number> = {
 export type JobActionExecutionOptions = {
   getProfileForRescore?: () => Promise<Record<string, unknown>>;
   forceMoveToReady?: boolean;
+  skipTailoring?: boolean;
+  skipPdfGeneration?: boolean;
   requestOrigin?: string | null;
   analyticsOrigin?:
     | "move_to_ready"
@@ -88,19 +92,29 @@ export function createSharedRescoreProfileLoader(): () => Promise<
   };
 }
 
-export function buildJobActionExecutionOptions(
+export async function buildJobActionExecutionOptions(
   action: JobAction,
   options?: {
     forceMoveToReady?: boolean;
     requestOrigin?: string | null;
   },
-): JobActionExecutionOptions {
+): Promise<JobActionExecutionOptions> {
+  const autoTailorOnMoveToReady =
+    action === "move_to_ready"
+      ? (settingsRegistry.autoTailorOnMoveToReady.parse(
+          (await getSetting("autoTailorOnMoveToReady")) ?? undefined,
+        ) ?? settingsRegistry.autoTailorOnMoveToReady.default())
+      : true;
+
   return {
     ...(action === "rescore" && !isDemoMode()
       ? { getProfileForRescore: createSharedRescoreProfileLoader() }
       : {}),
     ...(action === "move_to_ready" && options?.forceMoveToReady !== undefined
       ? { forceMoveToReady: options.forceMoveToReady }
+      : {}),
+    ...(action === "move_to_ready" && !autoTailorOnMoveToReady
+      ? { skipTailoring: true, skipPdfGeneration: true }
       : {}),
     ...(action === "move_to_ready"
       ? { requestOrigin: options?.requestOrigin ?? null }
@@ -159,6 +173,12 @@ export async function executeJobActionForJob(
       if (isDemoMode()) {
         const simulated = await simulateProcessJob(jobId, {
           force: options?.forceMoveToReady ?? false,
+          ...(options?.skipTailoring !== undefined
+            ? { skipTailoring: options.skipTailoring }
+            : {}),
+          ...(options?.skipPdfGeneration !== undefined
+            ? { skipPdfGeneration: options.skipPdfGeneration }
+            : {}),
         });
         if (!simulated.success) {
           throw new AppError({
@@ -170,6 +190,12 @@ export async function executeJobActionForJob(
       } else {
         const processed = await processJob(jobId, {
           force: options?.forceMoveToReady ?? false,
+          ...(options?.skipTailoring !== undefined
+            ? { skipTailoring: options.skipTailoring }
+            : {}),
+          ...(options?.skipPdfGeneration !== undefined
+            ? { skipPdfGeneration: options.skipPdfGeneration }
+            : {}),
           requestOrigin: options?.requestOrigin ?? null,
           analyticsOrigin: options?.analyticsOrigin ?? "move_to_ready",
         });

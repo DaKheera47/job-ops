@@ -783,6 +783,8 @@ export async function runPipeline(
 
 export type ProcessJobOptions = {
   force?: boolean;
+  skipTailoring?: boolean;
+  skipPdfGeneration?: boolean;
   fields?: Array<"summary" | "headline" | "skills" | "projects">;
   requestOrigin?: string | null;
   analyticsOrigin?:
@@ -1183,9 +1185,29 @@ export async function processJob(
   error?: string;
 }> {
   try {
-    // Step 1: Summarize & Select Projects
-    const sumResult = await summarizeJob(jobId, options);
-    if (!sumResult.success) return sumResult;
+    if (!options?.skipTailoring) {
+      // Step 1: Summarize & Select Projects
+      const sumResult = await summarizeJob(jobId, options);
+      if (!sumResult.success) return sumResult;
+    }
+
+    if (options?.skipPdfGeneration) {
+      const updatedJob = await jobsRepo.updateJob(jobId, { status: "ready" });
+      if (!updatedJob) return { success: false, error: "Job not found" };
+
+      void trackServerProductEvent(
+        "job_moved_to_ready",
+        {
+          origin: options.analyticsOrigin ?? "move_to_ready",
+          tracer_links_enabled: updatedJob.tracerLinksEnabled,
+        },
+        {
+          requestOrigin: options.requestOrigin ?? null,
+          urlPath: "/jobs",
+        },
+      );
+      return { success: true };
+    }
 
     // Step 2: Generate PDF
     const pdfResult = await generateFinalPdf(jobId, options);
