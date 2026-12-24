@@ -167,7 +167,9 @@ export default function PurposeOverrideCard({
       ? "Loading available models..."
       : modelsError
         ? modelsError
-        : "Leave blank to inherit the purpose default."
+        : isClaudeCliProvider
+          ? "Suggested models. Availability depends on your connected Claude Code account."
+          : "Leave blank to inherit the purpose default."
     : `Type the exact model name, or leave blank to use the default from ${providerConfig.label}.`;
 
   return (

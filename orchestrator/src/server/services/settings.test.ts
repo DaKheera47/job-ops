@@ -150,8 +150,8 @@ describe("getEffectiveSettings", () => {
     const settings = await getEffectiveSettings();
 
     expect(settings.model).toMatchObject({
-      value: "claude-sonnet-5",
-      default: "claude-sonnet-5",
+      value: "claude-haiku-5-5",
+      default: "claude-haiku-5-5",
       override: null,
     });
   });

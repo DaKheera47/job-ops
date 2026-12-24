@@ -1,7 +1,10 @@
 import { logger } from "@infra/logger";
 import { getOriginalEnvValue } from "@server/services/envSettings";
 import { resolveLlmApiKey } from "@server/services/llm/credentials";
-import { mapGlmProviderAlias } from "@shared/settings-registry";
+import {
+  DEFAULT_CLAUDE_CLI_MODEL,
+  mapGlmProviderAlias,
+} from "@shared/settings-registry";
 import { toStringOrNull } from "@shared/utils/type-conversion";
 import { ClaudeCliClient } from "./claude-cli/client";
 import { CodexClient } from "./codex/client";
@@ -950,7 +953,7 @@ function getPreferredModel(provider: LlmProvider): string | null {
   if (provider === "gemini" || provider === "gemini_cli") {
     return "google/gemini-3-flash-preview";
   }
-  if (provider === "claude_cli") return "claude-sonnet-5";
+  if (provider === "claude_cli") return DEFAULT_CLAUDE_CLI_MODEL;
   return null;
 }
 

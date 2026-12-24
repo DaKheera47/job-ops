@@ -49,6 +49,10 @@ Each meter includes completed usage and work currently in progress. Limits reset
 
 ![Model settings section](/img/features/settings-model-section.png)
 
+After signing in to Codex, open **Default model** to see the models reported by your connection. To enter an unlisted model, type its exact ID in **Search models**, choose **Use** followed by the ID you typed, and save. The same entry works in the purpose-specific model pickers. Your connected provider must support the ID for requests to succeed.
+
+![Codex default model dropdown showing the models reported by a signed-in connection](/img/features/settings-codex-model-picker.png)
+
 - In hosted deployments with platform-managed LLM enabled, this section is hidden because provider, API key, and model selection are managed by the hosted platform.
 - Choose provider (`atlascloud`, `litellm`, `openrouter`, `orcarouter`, `requesty`, `api_route`, `lmstudio`, `ollama`, `openai`, `glm`, `gemini`, `gemini_cli`, `claude_cli`, `codex`)
 - Set provider-specific base URL/API key when required
@@ -62,12 +66,13 @@ Each meter includes completed usage and work currently in progress. Limits reset
   - `atlascloud` defaults to `deepseek-ai/deepseek-v3.2`
   - `api_route` defaults to `gpt-6.1-sol`; select a different model if your key cannot access it
   - `openai` defaults to `gpt-5.4-mini`
-  - `codex` defaults to `gpt-5.4-mini`
+  - `codex` defaults to `gpt-6-luna`
   - `glm` defaults to `glm-5.1`
   - `gemini` and `gemini_cli` default to `google/gemini-3-flash-preview`
-  - `claude_cli` defaults to `claude-sonnet-5`
+  - `claude_cli` defaults to `claude-haiku-5-5`
   - `litellm` and `ollama` have no default; pick one of the models the server offers
 - The settings page shows provider-aware model pickers for:
+  - `codex`: models reported by the signed-in Codex CLI
   - `atlascloud`: console-visible text models from the live Atlas Cloud catalog
   - `litellm`: chat models configured on your LiteLLM proxy (embedding, image and audio deployments are filtered out using `/model/info`; keys that cannot read it fall back to `/v1/models`)
   - `openai`: available text-generation models only

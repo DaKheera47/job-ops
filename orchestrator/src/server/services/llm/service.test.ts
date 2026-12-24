@@ -268,7 +268,9 @@ describe("LlmService provider normalization", () => {
     const llm = new LlmService({ provider: "claude_cli" });
     const models = await llm.listModels();
 
-    expect(models[0]).toBe("claude-sonnet-5");
+    expect(models[0]).toBe("claude-haiku-5-5");
+    expect(models).toContain("claude-sonnet-5-6");
+    expect(models).toContain("claude-opus-5-6");
     expect(models.length).toBeGreaterThan(1);
   });
 
