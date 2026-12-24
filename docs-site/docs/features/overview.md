@@ -48,6 +48,7 @@ Use it to quickly answer:
 ### Data and calculation defaults
 
 - Default window is `30d`.
+- **Applications per day** groups applications by the calendar date in your browser’s time zone.
 - Only jobs in statuses `applied` and `in_progress` are used as input.
 - Conversion counts any positive response-stage event (for example recruiter screen, assessment, interview stages, or offer).
 - Moving an application from a later stage back to **Applied** (dragging its card to the Applied lane, logging an Applied event, or a tracking-inbox update that resolves to Applied) retracts the stages and outcomes recorded before that move, so the funnel, conversion, and response-rate figures treat it as a fresh application, matching its lane on the In Progress board. Delete the mistaken event from the job timeline if you also want it gone from the history.
