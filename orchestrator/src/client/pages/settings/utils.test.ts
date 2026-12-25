@@ -15,6 +15,16 @@ describe("settings utils", () => {
     expect(supportsLlmModelSuggestions("api_route")).toBe(true);
     expect(normalizeLlmProvider("api-route")).toBe("api_route");
   });
+  it("offers TrustedRouter with model discovery", () => {
+    const config = getLlmProviderConfig("trustedrouter");
+    expect(config.label).toBe("TrustedRouter");
+    expect(config.showApiKey).toBe(true);
+    expect(config.showBaseUrl).toBe(false);
+    expect(config.keyHelperHref).toBe(
+      "https://trustedrouter.com/console/api-keys?utm_source=jobops",
+    );
+    expect(supportsLlmModelSuggestions("trustedrouter")).toBe(true);
+  });
   it("treats openai-compatible as a dedicated configurable provider", () => {
     const config = getLlmProviderConfig("openai_compatible");
 

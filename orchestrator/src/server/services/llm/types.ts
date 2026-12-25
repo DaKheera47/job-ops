@@ -5,6 +5,7 @@ export type LlmProvider =
   | "orcarouter"
   | "requesty"
   | "api_route"
+  | "trustedrouter"
   | "lmstudio"
   | "ollama"
   | "openai"

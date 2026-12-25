@@ -275,6 +275,7 @@ export class LlmService {
       this.provider !== "ollama" &&
       this.provider !== "requesty" &&
       this.provider !== "api_route" &&
+      this.provider !== "trustedrouter" &&
       this.provider !== "orcarouter"
     ) {
       return [];
@@ -310,6 +311,9 @@ export class LlmService {
               model,
             ),
         );
+      }
+      if (this.provider === "trustedrouter") {
+        return this.listTrustedRouterModels();
       }
       if (this.provider === "orcarouter") {
         return this.listRequestyModels();
@@ -793,6 +797,34 @@ export class LlmService {
       .filter(Boolean);
   }
 
+  private async listTrustedRouterModels(): Promise<string[]> {
+    const response = await fetch(joinUrl(this.baseUrl, "/models"), {
+      method: "GET",
+      headers: buildHeaders({
+        apiKey: this.apiKey,
+        provider: this.provider,
+      }),
+    });
+
+    if (!response.ok) {
+      const detail = await getResponseDetail(response);
+      throw new Error(detail || `TrustedRouter returned ${response.status}.`);
+    }
+
+    const payload = (await response.json()) as {
+      data?: Array<{
+        id?: string | null;
+        architecture?: { output_modalities?: string[] | null } | null;
+      }>;
+    };
+    return (payload.data ?? [])
+      .filter((entry) =>
+        entry.architecture?.output_modalities?.includes("text"),
+      )
+      .map((entry) => entry.id?.trim() ?? "")
+      .filter(Boolean);
+  }
+
   private async listOllamaModels(): Promise<string[]> {
     const response = await fetch(joinUrl(this.baseUrl, "/api/tags"), {
       method: "GET",
@@ -889,6 +921,7 @@ function normalizeProvider(
   if (normalized === "codex") return "codex";
   if (normalized === "requesty") return "requesty";
   if (normalized === "api_route") return "api_route";
+  if (normalized === "trustedrouter") return "trustedrouter";
   if (normalized === "orcarouter") return "orcarouter";
   if (normalized && normalized !== "openrouter") {
     logger.warn("Unknown LLM provider, defaulting to openrouter", {
@@ -943,6 +976,7 @@ function normalizeGeminiModelName(value: string): string {
 
 function getPreferredModel(provider: LlmProvider): string | null {
   if (provider === "api_route") return "gpt-6.1-sol";
+  if (provider === "trustedrouter") return "deepseek/deepseek-v4-flash";
   if (provider === "atlascloud") return "deepseek-ai/deepseek-v3.2";
   if (provider === "openai") return "gpt-5.4-mini";
   if (provider === "anthropic") return "claude-sonnet-4-6";

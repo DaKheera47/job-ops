@@ -12,6 +12,17 @@ describe("settingsRegistry helpers", () => {
       "claude-haiku-4-5",
     );
   });
+  it("defaults TrustedRouter and preserves explicit model choices", () => {
+    expect(getDefaultModelForProvider("trustedrouter")).toBe(
+      "deepseek/deepseek-v4-flash",
+    );
+    expect(
+      getDefaultModelForProvider(
+        "trustedrouter",
+        "anthropic/claude-sonnet-5.5",
+      ),
+    ).toBe("anthropic/claude-sonnet-5.5");
+  });
   describe("searchCities defaults", () => {
     it("defaults to empty when no location env is configured", () => {
       const previousSearchCities = process.env.SEARCH_CITIES;

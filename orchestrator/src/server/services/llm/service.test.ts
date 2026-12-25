@@ -417,6 +417,53 @@ describe("LlmService provider normalization", () => {
     );
   });
 
+  it("discovers TrustedRouter text models and sends the app title", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          object: "list",
+          data: [
+            {
+              id: "anthropic/claude-sonnet-5.5",
+              architecture: { output_modalities: ["text"] },
+            },
+            {
+              id: "deepseek/deepseek-v4-flash",
+              architecture: { output_modalities: ["text"] },
+            },
+            {
+              id: "openai/gpt-image-2.6-flare",
+              architecture: { output_modalities: ["image"] },
+            },
+            {
+              id: "qwen/qwen3-embedding-8b",
+              architecture: { output_modalities: ["embeddings"] },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const llm = new LlmService({
+      provider: "trustedrouter",
+      apiKey: "tenant-trustedrouter-test",
+      allowEnvironmentCredentials: false,
+    });
+    expect(llm.getProvider()).toBe("trustedrouter");
+    expect(await llm.listModels()).toEqual([
+      "deepseek/deepseek-v4-flash",
+      "anthropic/claude-sonnet-5.5",
+    ]);
+    const [url, init] = fetchSpy.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://api.trustedrouter.com/v1/models");
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Authorization")).toBe(
+      "Bearer tenant-trustedrouter-test",
+    );
+    expect(headers.get("X-Title")).toBe("JobOpsOrchestrator");
+    expect(headers.get("HTTP-Referer")).toBe("JobOps");
+  });
+
   it("lists console-visible Atlas Cloud text models", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(

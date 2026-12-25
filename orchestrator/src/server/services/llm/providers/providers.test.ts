@@ -12,6 +12,7 @@ import { openAiCompatibleStrategy } from "./openai-compatible";
 import { openRouterStrategy } from "./openrouter";
 import { orcaRouterStrategy } from "./orcarouter";
 import { requestyStrategy } from "./requesty";
+import { trustedRouterStrategy } from "./trustedrouter";
 
 const schema = {
   name: "test_schema",
@@ -38,6 +39,18 @@ describe("provider adapters", () => {
           model: "gpt-6.1-sol",
         },
         expectedUrl: "https://global.api-route.com/v1/chat/completions",
+        expectedResponseFormat: "json_schema",
+      },
+      {
+        name: "trustedrouter-json_schema",
+        strategy: trustedRouterStrategy,
+        args: {
+          mode: "json_schema" as const,
+          baseUrl: "https://api.trustedrouter.com/v1",
+          apiKey: "trustedrouter-test",
+          model: "deepseek/deepseek-v4-flash",
+        },
+        expectedUrl: "https://api.trustedrouter.com/v1/chat/completions",
         expectedResponseFormat: "json_schema",
       },
       {
