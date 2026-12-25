@@ -246,6 +246,7 @@ export async function getEffectiveSettings(): Promise<AppSettings> {
 
   const result: Partial<AppSettings> = {
     ...envSettings,
+    thejobsapiSample: process.env.THEJOBSAPI_MODE?.trim() === "sample",
     llmPurposeApiKeyHints: readPurposeApiKeyHints(overrides),
   };
   if (hostedMode && allowPlatformLlm) {

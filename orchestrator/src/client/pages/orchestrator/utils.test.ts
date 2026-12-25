@@ -44,6 +44,16 @@ describe("orchestrator utils", () => {
     expect(getEnabledSources(withoutToken)).not.toContain("seek");
   });
 
+  it("enables the jobs api with a key or explicit sample access", () => {
+    expect(
+      getEnabledSources(createAppSettings({ thejobsapiSample: true })),
+    ).toContain("thejobsapi");
+    const withKey = createAppSettings({ thejobsapiKeyHint: "tja_" });
+    const withoutKey = createAppSettings({ thejobsapiKeyHint: null });
+    expect(getEnabledSources(withKey)).toContain("thejobsapi");
+    expect(getEnabledSources(withoutKey)).not.toContain("thejobsapi");
+  });
+
   it("counts processing jobs in ready and discovered tabs", () => {
     const jobs = [
       createJob({ id: "ready", status: "ready", closedAt: null }),

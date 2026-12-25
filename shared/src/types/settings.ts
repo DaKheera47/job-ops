@@ -325,6 +325,8 @@ export interface AppSettings {
   ukvisajobsPasswordHint: string | null;
   adzunaAppKeyHint: string | null;
   apifyTokenHint: string | null;
+  thejobsapiKeyHint: string | null;
+  thejobsapiSample?: boolean;
   webhookSecretHint: string | null;
 
   // Computed:
