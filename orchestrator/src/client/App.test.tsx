@@ -59,12 +59,16 @@ vi.mock("./pages/SignInPage", () => ({
   SignInPage: () => <div>sign-in</div>,
 }));
 
+vi.mock("./pages/SsoCallbackPage", () => ({
+  SsoCallbackPage: () => <div>sso-callback</div>,
+}));
+
 vi.mock("./pages/TrackingInboxPage", () => ({
   TrackingInboxPage: () => null,
 }));
 
 vi.mock("./pages/VisaSponsorsPage", () => ({
-  VisaSponsorsPage: () => null,
+  VisaSponsorsPage: () => <div>visa-sponsors</div>,
 }));
 
 describe("App demo banner", () => {
@@ -73,7 +77,7 @@ describe("App demo banner", () => {
     localStorage.clear();
   });
 
-  it("shows a waitlist link in demo mode", () => {
+  it("shows a waitlist link in demo mode", async () => {
     vi.mocked(useDemoInfo).mockReturnValue({
       demoMode: true,
       resetCadenceHours: 6,
@@ -89,6 +93,7 @@ describe("App demo banner", () => {
       </MemoryRouter>,
     );
 
+    expect(await screen.findByText("overview")).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "Join the waitlist." });
     expect(link).toHaveAttribute(
       "href",
@@ -96,7 +101,7 @@ describe("App demo banner", () => {
     );
   });
 
-  it("does not render the demo banner waitlist link when demo mode is disabled", () => {
+  it("does not render the demo banner waitlist link when demo mode is disabled", async () => {
     vi.mocked(useDemoInfo).mockReturnValue({
       demoMode: false,
       resetCadenceHours: 6,
@@ -112,10 +117,11 @@ describe("App demo banner", () => {
       </MemoryRouter>,
     );
 
+    expect(await screen.findByText("overview")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "try.jobops.app" })).toBeNull();
   });
 
-  it("does not fetch demo info while rendering the sign-in page", () => {
+  it("does not fetch demo info while rendering the sign-in page", async () => {
     vi.mocked(useDemoInfo).mockReturnValue(null);
 
     render(
@@ -124,11 +130,11 @@ describe("App demo banner", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("sign-in")).toBeInTheDocument();
+    expect(await screen.findByText("sign-in")).toBeInTheDocument();
     expect(useDemoInfo).toHaveBeenCalledWith({ enabled: false });
   });
 
-  it("lets the user dismiss the waitlist banner and keeps it hidden", () => {
+  it("lets the user dismiss the waitlist banner and keeps it hidden", async () => {
     vi.mocked(useDemoInfo).mockReturnValue({
       demoMode: true,
       resetCadenceHours: 6,
@@ -144,6 +150,7 @@ describe("App demo banner", () => {
       </MemoryRouter>,
     );
 
+    expect(await screen.findByText("overview")).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: /dismiss demo waitlist banner/i }),
     );
@@ -154,7 +161,7 @@ describe("App demo banner", () => {
     );
   });
 
-  it("renders the neutral Resume Studio route", () => {
+  it("renders the neutral Resume Studio route", async () => {
     vi.mocked(useDemoInfo).mockReturnValue({
       demoMode: false,
       resetCadenceHours: 6,
@@ -170,10 +177,10 @@ describe("App demo banner", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("design-resume-page")).toBeInTheDocument();
+    expect(await screen.findByText("design-resume-page")).toBeInTheDocument();
   });
 
-  it("redirects hosted users away from Tracking Inbox", () => {
+  it("redirects hosted users away from Tracking Inbox", async () => {
     vi.mocked(useDemoInfo).mockReturnValue({
       demoMode: false,
       resetCadenceHours: 6,
@@ -191,6 +198,34 @@ describe("App demo banner", () => {
       </AppModeContext.Provider>,
     );
 
-    expect(screen.getByText("overview")).toBeInTheDocument();
+    expect(await screen.findByText("overview")).toBeInTheDocument();
+  });
+
+  it("shows a loading state while a page is being fetched", async () => {
+    vi.mocked(useDemoInfo).mockReturnValue(null);
+
+    render(
+      <MemoryRouter initialEntries={["/visa-sponsors"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.getByRole("status", { name: "Loading page" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("visa-sponsors")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading page" })).toBeNull();
+  });
+
+  it("renders the SSO callback without waiting for another chunk", () => {
+    vi.mocked(useDemoInfo).mockReturnValue(null);
+
+    render(
+      <MemoryRouter initialEntries={["/sso/callback/okta?code=abc"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText("sso-callback")).toBeInTheDocument();
   });
 });
