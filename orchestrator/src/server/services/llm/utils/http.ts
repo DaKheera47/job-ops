@@ -31,8 +31,13 @@ export function buildHeaders(args: {
     headers.Authorization = `Bearer ${args.apiKey}`;
   }
 
-  if (args.provider === "openrouter" || args.provider === "trustedrouter") {
+  if (args.provider === "openrouter") {
     headers["HTTP-Referer"] = "JobOps";
+    headers["X-Title"] = "JobOpsOrchestrator";
+  }
+
+  // TrustedRouter expects HTTP-Referer to be a full URL, so send only the title.
+  if (args.provider === "trustedrouter") {
     headers["X-Title"] = "JobOpsOrchestrator";
   }
 
