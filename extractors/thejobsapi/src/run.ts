@@ -254,7 +254,12 @@ export function mapTheJobsApiJob(
   const isRemote = row.remote === true || statedWorkplaceType === "remote";
   const workplaceType =
     statedWorkplaceType ?? (isRemote ? "remote" : undefined);
-  const salary = asRecord(row.salary);
+  const pay = asRecord(row.salary);
+  // A zero floor with a positive ceiling means only the upper bound is known.
+  const salary =
+    pay?.min === 0 && (asNumber(pay.max) ?? 0) > 0
+      ? { ...pay, min: undefined }
+      : pay;
   const period = asString(salary?.period)?.toUpperCase();
 
   return {

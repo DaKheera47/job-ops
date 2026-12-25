@@ -173,6 +173,18 @@ describe("The Jobs API extractor", () => {
     });
   });
 
+  it("keeps a weekly ceiling without inventing a zero floor", () => {
+    const job = mapTheJobsApiJob(
+      row(1, {
+        salary: { min: 0, max: 1200, currency: "USD", period: "WEEK" },
+      }),
+    );
+    expect(job?.salary).toBe("USD up to 1,200/week");
+    expect(job?.salaryInterval).toBe("weekly");
+    expect(job?.salaryMinAmount).toBeUndefined();
+    expect(job?.salaryMaxAmount).toBe(1200);
+  });
+
   it("keeps hourly pay hourly and leaves a missing salary empty", () => {
     const hourly = mapTheJobsApiJob(
       row(1, { salary: { min: 28, max: 28, currency: "USD", period: "HOUR" } }),
