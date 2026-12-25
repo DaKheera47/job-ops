@@ -2,6 +2,7 @@ import * as api from "@client/api";
 import type { DesignResumeDocument } from "@shared/types";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignResumePdfPreview } from "./DesignResumePdfPreview";
 
@@ -233,5 +234,125 @@ describe("DesignResumePdfPreview", () => {
     await waitFor(() => {
       expect(viewer.scrollTop).toBe(2000);
     });
+  });
+
+  it("releases a PDF document that finishes loading after unmount", async () => {
+    vi.mocked(api.generateDesignResumePdf).mockResolvedValue({
+      fileName: "resume.pdf",
+      pdfUrl: "/api/design-resume/pdf/one",
+      generatedAt: "2026-05-22T09:00:01.000Z",
+    });
+    vi.mocked(api.getDesignResumePdfBlob).mockResolvedValue({
+      arrayBuffer: async () => new ArrayBuffer(16),
+    } as unknown as Blob);
+
+    const destroy = vi.fn();
+    let finishLoading: (document: PDFDocumentProxy) => void = () => {};
+    vi.mocked(pdfjs.getDocument).mockReturnValue({
+      promise: new Promise<PDFDocumentProxy>((resolve) => {
+        finishLoading = resolve;
+      }),
+    } as unknown as PDFDocumentLoadingTask);
+
+    const { unmount } = render(
+      <DesignResumePdfPreview
+        draft={baseDraft}
+        pdfRenderer="typst"
+        typstTheme="classic"
+        isUpdatingRenderer={false}
+        isDirty={false}
+        saveState="idle"
+      />,
+    );
+    await waitFor(() => {
+      expect(pdfjs.getDocument).toHaveBeenCalledTimes(1);
+    });
+
+    unmount();
+    finishLoading({ numPages: 1, destroy } as unknown as PDFDocumentProxy);
+
+    await waitFor(() => {
+      expect(destroy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("releases the PDF worker when loading fails after unmount", async () => {
+    vi.mocked(api.generateDesignResumePdf).mockResolvedValue({
+      fileName: "resume.pdf",
+      pdfUrl: "/api/design-resume/pdf/one",
+      generatedAt: "2026-05-22T09:00:01.000Z",
+    });
+    vi.mocked(api.getDesignResumePdfBlob).mockResolvedValue({
+      arrayBuffer: async () => new ArrayBuffer(16),
+    } as unknown as Blob);
+
+    const destroy = vi.fn();
+    let failLoading: (error: Error) => void = () => {};
+    vi.mocked(pdfjs.getDocument).mockReturnValue({
+      promise: new Promise<PDFDocumentProxy>((_resolve, reject) => {
+        failLoading = reject;
+      }),
+      destroy,
+    } as unknown as PDFDocumentLoadingTask);
+
+    const { unmount } = render(
+      <DesignResumePdfPreview
+        draft={baseDraft}
+        pdfRenderer="typst"
+        typstTheme="classic"
+        isUpdatingRenderer={false}
+        isDirty={false}
+        saveState="idle"
+      />,
+    );
+    await waitFor(() => {
+      expect(pdfjs.getDocument).toHaveBeenCalledTimes(1);
+    });
+
+    unmount();
+    failLoading(new Error("Invalid PDF structure"));
+
+    await waitFor(() => {
+      expect(destroy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("still loads the preview when StrictMode remounts its effects", async () => {
+    vi.mocked(api.generateDesignResumePdf).mockResolvedValue({
+      fileName: "resume.pdf",
+      pdfUrl: "/api/design-resume/pdf/one",
+      generatedAt: "2026-05-22T09:00:01.000Z",
+    });
+    vi.mocked(api.getDesignResumePdfBlob).mockResolvedValue({
+      arrayBuffer: async () => new ArrayBuffer(16),
+    } as unknown as Blob);
+    vi.mocked(pdfjs.getDocument).mockReturnValue({
+      promise: Promise.resolve({
+        numPages: 1,
+        destroy: vi.fn(),
+        getPage: async () => ({
+          getViewport: () => ({ width: 800, height: 1000 }),
+          render: () => ({ promise: Promise.resolve() }),
+        }),
+      } as unknown as PDFDocumentProxy),
+    } as unknown as PDFDocumentLoadingTask);
+
+    render(
+      <StrictMode>
+        <DesignResumePdfPreview
+          draft={baseDraft}
+          pdfRenderer="typst"
+          typstTheme="classic"
+          isUpdatingRenderer={false}
+          isDirty={false}
+          saveState="idle"
+        />
+      </StrictMode>,
+    );
+
+    expect(
+      await screen.findByLabelText("Resume Studio PDF page 1"),
+    ).toBeInTheDocument();
+    expect(api.generateDesignResumePdf).toHaveBeenCalledTimes(1);
   });
 });

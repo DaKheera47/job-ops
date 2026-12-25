@@ -93,6 +93,7 @@ export function DesignResumePdfPreview({
   const canvasRefs = useRef(new Map<number, HTMLCanvasElement>());
   const pendingScrollRestoreRef = useRef<PreviewScrollSnapshot | null>(null);
   const latestPdfDocumentRef = useRef<PDFDocumentProxy | null>(null);
+  const isMountedRef = useRef(true);
 
   const revisionKey = useMemo(
     () => `${draft.id}:${draft.revision}:${pdfRenderer}:${typstTheme}`,
@@ -166,6 +167,8 @@ export function DesignResumePdfPreview({
     }
 
     const requestId = ++requestSequence.current;
+    const isStale = () =>
+      !isMountedRef.current || requestSequence.current !== requestId;
     const startedAt = Date.now();
     pendingScrollRestoreRef.current = captureScrollSnapshot(viewerRef.current);
     lastLoadedKey.current = revisionKey;
@@ -176,18 +179,26 @@ export function DesignResumePdfPreview({
     void api
       .generateDesignResumePdf()
       .then(async (generated) => {
+        if (isStale()) return null;
         const blob = await api.getDesignResumePdfBlob(generated.pdfUrl);
         return blob.arrayBuffer();
       })
-      .then((pdfData) => {
-        if (requestSequence.current !== requestId) {
+      .then(async (pdfData) => {
+        if (!pdfData || isStale()) {
           return null;
         }
-        return getDocument({ data: pdfData }).promise;
+        const loadingTask = getDocument({ data: pdfData });
+        try {
+          return await loadingTask.promise;
+        } catch (error) {
+          // A failed load yields no document to destroy, but its worker lives on.
+          void loadingTask.destroy();
+          throw error;
+        }
       })
       .then((nextDocument) => {
         if (!nextDocument) return;
-        if (requestSequence.current !== requestId) {
+        if (isStale()) {
           void nextDocument.destroy();
           return;
         }
@@ -206,7 +217,7 @@ export function DesignResumePdfPreview({
         });
       })
       .catch((error: unknown) => {
-        if (requestSequence.current !== requestId) return;
+        if (isStale()) return;
         lastLoadedKey.current = null;
         setPdfDocument(null);
         setPageCount(0);
@@ -234,7 +245,9 @@ export function DesignResumePdfPreview({
   ]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       void latestPdfDocumentRef.current?.destroy();
     };
   }, []);
