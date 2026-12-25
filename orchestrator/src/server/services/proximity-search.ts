@@ -11,13 +11,156 @@ const OVERPASS_ENDPOINTS = [
 // ponytail: cities/towns keep large-radius Overpass queries bounded; add a
 // local place dataset if village-level coverage becomes worth the dependency.
 const MAX_QUERY_PLACES = 25;
+const MAX_LOCATION_COUNTRY_CACHE_SIZE = 500;
 const nearbyPlacesCache = new Map<string, Promise<string[]>>();
+const locationCountryCache = new Map<string, Promise<string | null>>();
 const nominatimQueue = new PQueue({
   concurrency: 1,
   intervalCap: 1,
   interval: 1_000,
   carryoverConcurrencyCount: true,
 });
+
+const NON_GEOGRAPHIC_LOCATIONS = new Set([
+  "remote",
+  "worldwide",
+  "global",
+  "anywhere",
+  "hybrid",
+  "onsite",
+  "on-site",
+  "on site",
+  "in-office",
+  "in office",
+  "flexible",
+  "various",
+  "various locations",
+  "multiple",
+  "multiple locations",
+  "tbd",
+  "n/a",
+  "na",
+  "none",
+  "unknown",
+  "unspecified",
+  "not specified",
+  "emea",
+  "apac",
+  "latam",
+  "europe",
+  "north america",
+  "south america",
+  "americas",
+]);
+
+function normalizeGeocodableLocation(
+  location: string | null | undefined,
+): string | null {
+  if (!location) return null;
+  // Strip common workplace qualifiers like "Remote - San Francisco, CA" or
+  // "New York, NY (Hybrid)" while keeping the underlying place text.
+  const cleaned = location
+    .replace(/\((?:remote|hybrid|on-?site|in-?office|flexible)\)/gi, " ")
+    .replace(/^(?:remote|hybrid|on-?site|in-?office)\s*[-–—:/|,]\s*/i, "")
+    .replace(/\s*[-–—:/|,]\s*(?:remote|hybrid|on-?site|in-?office)$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return null;
+  const lower = cleaned.toLowerCase();
+  if (NON_GEOGRAPHIC_LOCATIONS.has(lower)) return null;
+  // Require at least two letters so punctuation-only or numeric strings are skipped.
+  if (!/\p{L}{2}/u.test(cleaned)) return null;
+  return cleaned;
+}
+
+function extractCountryFromNominatimAddress(
+  address: Record<string, string | undefined> | null | undefined,
+): string | null {
+  const countryCode = address?.country_code?.trim().toUpperCase();
+  let countryName: string | undefined;
+  if (countryCode && /^[A-Z]{2}$/.test(countryCode)) {
+    try {
+      countryName = new Intl.DisplayNames(["en"], { type: "region" }).of(
+        countryCode,
+      );
+    } catch {
+      countryName = undefined;
+    }
+  }
+  const normalized = normalizeCountryKey(countryName ?? address?.country);
+  return normalized || null;
+}
+
+class NominatimTransientError extends Error {}
+
+async function forwardGeocodeCountry(
+  cleanedLocation: string,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  const params = new URLSearchParams({
+    format: "jsonv2",
+    q: cleanedLocation,
+    addressdetails: "1",
+    limit: "1",
+    "accept-language": "en",
+  });
+  const request = () =>
+    fetchImpl(`https://nominatim.openstreetmap.org/search?${params}`, {
+      headers: { "user-agent": "job-ops/1.0 location-geocoder" },
+      signal: AbortSignal.timeout(15_000),
+    });
+  const response =
+    fetchImpl === fetch ? await nominatimQueue.add(request) : await request();
+  if (!response?.ok) {
+    throw new NominatimTransientError(
+      `Nominatim returned HTTP ${response?.status ?? "unknown"}`,
+    );
+  }
+  const payload = (await response.json()) as Array<{
+    address?: Record<string, string | undefined>;
+  }>;
+  if (!Array.isArray(payload) || payload.length === 0) {
+    return null;
+  }
+  return extractCountryFromNominatimAddress(payload[0]?.address);
+}
+
+/**
+ * Best-effort forward-geocoding lookup that resolves a canonical country key
+ * (for example, `"united states"`) from city/state-only job location text.
+ * Lookups are cached by normalized location text and rate-limited through the
+ * shared Nominatim queue; failures or inconclusive responses return `null`.
+ */
+export async function resolveCountryFromLocationText(
+  location: string | null | undefined,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | null> {
+  const cleaned = normalizeGeocodableLocation(location);
+  if (!cleaned) return null;
+
+  const cacheKey = cleaned.toLowerCase();
+  const cached = locationCountryCache.get(cacheKey);
+  if (cached) return cached;
+
+  const lookup = forwardGeocodeCountry(cleaned, fetchImpl).catch(() => {
+    locationCountryCache.delete(cacheKey);
+    return null;
+  });
+
+  locationCountryCache.set(cacheKey, lookup);
+  if (locationCountryCache.size > MAX_LOCATION_COUNTRY_CACHE_SIZE) {
+    const oldestKey = locationCountryCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      locationCountryCache.delete(oldestKey);
+    }
+  }
+  return lookup;
+}
+
+export function clearLocationCountryCacheForTests(): void {
+  locationCountryCache.clear();
+}
 
 type OverpassElement = {
   lat?: number;

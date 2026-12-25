@@ -97,6 +97,7 @@ export function getJobLocationCandidates(job: {
     | {
         location?: string | null;
         country?: string | null;
+        countryKey?: string | null;
         city?: string | null;
         workplaceType?: "remote" | "hybrid" | "onsite" | null;
       }
@@ -108,6 +109,7 @@ export function getJobLocationCandidates(job: {
       ? [
           job.locationEvidence.location,
           job.locationEvidence.country,
+          job.locationEvidence.countryKey,
           job.locationEvidence.city,
           job.locationEvidence.workplaceType,
         ]
@@ -135,6 +137,7 @@ export function matchJobLocationIntent(
     locationEvidence?: {
       location?: string | null;
       country?: string | null;
+      countryKey?: string | null;
       city?: string | null;
       workplaceType?: "remote" | "hybrid" | "onsite" | null;
     } | null;

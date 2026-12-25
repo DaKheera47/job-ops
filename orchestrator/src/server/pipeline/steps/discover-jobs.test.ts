@@ -1498,4 +1498,123 @@ describe("discoverJobsStep", () => {
       "https://example.com/existing",
     ]);
   });
+
+  it("resolves city/state-only job locations via geocoding, respects structured evidence, and survives geocoder failure", async () => {
+    const settingsRepo = await import("@server/repositories/settings");
+    const registryModule = await import("@server/extractors/registry");
+    const hiringCafeManifest = {
+      id: "hiringcafe",
+      displayName: "Hiring Cafe",
+      providesSources: ["hiringcafe"],
+      run: vi.fn().mockResolvedValue({
+        success: true,
+        jobs: [
+          {
+            source: "hiringcafe",
+            title: "Frontend Engineer",
+            employer: "Acme SF",
+            jobUrl: "https://example.com/sf",
+            location: "San Francisco, CA",
+            isRemote: false,
+          },
+          {
+            source: "hiringcafe",
+            title: "Backend Engineer",
+            employer: "Acme NYC",
+            jobUrl: "https://example.com/nyc",
+            location: "NYC",
+            isRemote: false,
+          },
+          {
+            source: "hiringcafe",
+            title: "Platform Engineer",
+            employer: "Structured Corp",
+            jobUrl: "https://example.com/structured",
+            location: "Seattle, WA",
+            locationEvidence: {
+              location: "Seattle, WA",
+              country: "United States",
+              city: "Seattle",
+            },
+            isRemote: false,
+          },
+          {
+            source: "hiringcafe",
+            title: "Mystery Role",
+            employer: "Unknown Geo LLC",
+            jobUrl: "https://example.com/unknown",
+            location: null,
+            isRemote: false,
+          },
+          {
+            source: "hiringcafe",
+            title: "Outage Role",
+            employer: "Flaky Geo LLC",
+            jobUrl: "https://example.com/flaky",
+            location: "Springfield",
+            isRemote: false,
+          },
+        ],
+      }),
+    };
+
+    vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+      searchTerms: JSON.stringify(["engineer"]),
+      jobspyCountryIndeed: "US",
+    } as any);
+    vi.mocked(registryModule.getExtractorRegistry).mockResolvedValue({
+      manifests: new Map([["hiringcafe", hiringCafeManifest as any]]),
+      manifestBySource: new Map([["hiringcafe", hiringCafeManifest as any]]),
+      availableSources: ["hiringcafe"],
+    } as any);
+
+    const resolveCountryForLocation = vi.fn(
+      async (location: string | null | undefined) => {
+        if (location === "San Francisco, CA" || location === "NYC") {
+          return "united states";
+        }
+        if (location === "Springfield") {
+          throw new Error("geocoder unavailable");
+        }
+        return null;
+      },
+    );
+
+    const result = await discoverJobsStep({
+      mergedConfig: {
+        ...baseConfig,
+        sources: ["hiringcafe"],
+        locationIntent: {
+          selectedCountry: "USA",
+          country: "USA",
+          cityLocations: [],
+          workplaceTypes: ["onsite"],
+          geoScope: "selected_only",
+          searchScope: "selected_only",
+          matchStrictness: "flexible",
+          proximity: null,
+        },
+      },
+      includeWatchlist: false,
+      resolveCountryForLocation,
+    });
+
+    expect(result.discoveredJobs.map((job) => job.jobUrl)).toEqual([
+      "https://example.com/sf",
+      "https://example.com/nyc",
+      "https://example.com/structured",
+    ]);
+    expect(result.discoveredJobs[0]?.locationEvidence?.country).toBe(
+      "united states",
+    );
+    expect(result.discoveredJobs[1]?.locationEvidence?.country).toBe(
+      "united states",
+    );
+    // Structured country evidence must not trigger a geocoding call, and null location must not either.
+    expect(resolveCountryForLocation.mock.calls.map(([loc]) => loc)).toEqual([
+      "San Francisco, CA",
+      "NYC",
+      "Springfield",
+    ]);
+  });
 });
