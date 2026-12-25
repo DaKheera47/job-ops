@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  inferCountryKeyFromLocationText,
   matchesRequestedCity,
   matchesRequestedCountry,
   parseSearchCitiesSetting,
@@ -134,5 +135,35 @@ describe("search-cities", () => {
     );
     expect(matchesRequestedCountry("Indianapolis, IN", "india")).toBe(false);
     expect(matchesRequestedCountry("IN", "india")).toBe(true);
+  });
+
+  it("matches two-part country aliases such as UK, US, and USA identically", () => {
+    expect(matchesRequestedCountry("London, UK", "United Kingdom")).toBe(true);
+    expect(matchesRequestedCountry("London, UK", "UK")).toBe(true);
+    for (const preference of ["US", "USA", "United States"]) {
+      expect(matchesRequestedCountry("San Francisco, US", preference)).toBe(
+        true,
+      );
+      expect(matchesRequestedCountry("Austin, USA", preference)).toBe(true);
+      expect(
+        matchesRequestedCountry("New York, NY, United States", preference),
+      ).toBe(true);
+    }
+  });
+
+  it("infers explicit countries from location text without guessing on city/state pairs", () => {
+    expect(inferCountryKeyFromLocationText("London, UK")).toBe(
+      "united kingdom",
+    );
+    expect(inferCountryKeyFromLocationText("Austin, TX, USA")).toBe(
+      "united states",
+    );
+    expect(inferCountryKeyFromLocationText("Zagreb, Croatia")).toBe("croatia");
+    expect(inferCountryKeyFromLocationText("San Francisco, CA")).toBeNull();
+    expect(inferCountryKeyFromLocationText("New York, NY")).toBeNull();
+    expect(inferCountryKeyFromLocationText("NYC")).toBeNull();
+    expect(inferCountryKeyFromLocationText("Berlin, DE")).toBeNull();
+    expect(inferCountryKeyFromLocationText("Remote")).toBeNull();
+    expect(inferCountryKeyFromLocationText(null)).toBeNull();
   });
 });

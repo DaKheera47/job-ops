@@ -9,7 +9,10 @@ import {
   readHiringCafeBrowserPage,
 } from "@server/services/hiring-cafe-browser";
 import { withHostedUsageReservation } from "@server/services/hosted-usage";
-import { resolveNearbyPlaceNames } from "@server/services/proximity-search";
+import {
+  resolveCountryFromLocationText,
+  resolveNearbyPlaceNames,
+} from "@server/services/proximity-search";
 import {
   getPrivateCloudflareCookieStorageDir,
   getPrivateDataScope,
@@ -29,6 +32,7 @@ import {
 } from "@shared/location-domain.js";
 import { formatCountryLabel } from "@shared/location-support.js";
 import { normalizeStringArray } from "@shared/normalize-string-array.js";
+import { inferCountryKeyFromLocationText } from "@shared/search-cities.js";
 import {
   type CreateJobInput,
   deriveExtractorLimits,
@@ -143,16 +147,50 @@ function getSourceLocationPlan(
 
 function buildLocationEvidence(args: {
   location?: string | null;
+  country?: string | null;
   isRemote?: boolean | null;
   sourceNotes?: readonly string[] | null;
 }): CreateJobInput["locationEvidence"] {
-  if (!args.location && args.isRemote !== true) return undefined;
+  if (!args.location && !args.country && args.isRemote !== true)
+    return undefined;
   return buildSharedLocationEvidence({
     location: args.location ?? (args.isRemote ? "Remote" : null),
+    country: args.country ?? null,
     isRemote: args.isRemote ?? null,
     source:
       args.sourceNotes?.find((note) => note.startsWith("source:"))?.slice(7) ??
       null,
+  });
+}
+
+function getExistingEvidenceCountry(
+  evidence: CreateJobInput["locationEvidence"],
+): string | null {
+  if (!evidence) return null;
+  const country = evidence.countryKey ?? evidence.country;
+  return typeof country === "string" && country.trim().length > 0
+    ? country.trim()
+    : null;
+}
+
+function attachCountryToEvidence(
+  job: CreateJobInput,
+  country: string,
+): CreateJobInput["locationEvidence"] {
+  const base =
+    job.locationEvidence ??
+    buildLocationEvidence({
+      location: job.location,
+      isRemote: job.isRemote,
+      sourceNotes: [`source:${job.source}`],
+    });
+  return buildSharedLocationEvidence({
+    ...(base ?? {}),
+    location: base?.location ?? job.location ?? null,
+    country,
+    countryKey: country,
+    isRemote: base?.isRemote ?? job.isRemote ?? null,
+    source: base?.source ?? job.source,
   });
 }
 
@@ -166,6 +204,9 @@ export async function discoverJobsStep(args: {
   skippedChallengeSearchStates?: string[];
   watchlistSelectedSourceIds?: string[] | null;
   shouldCancel?: () => boolean;
+  resolveCountryForLocation?: (
+    location: string | null | undefined,
+  ) => Promise<string | null>;
 }): Promise<{
   discoveredJobs: CreateJobInput[];
   sourceErrors: string[];
@@ -680,8 +721,12 @@ export async function discoverJobsStep(args: {
         }
       }
 
-      const locationFilterReasonCounts: Record<string, number> = {};
-      const locationFilteredJobs = discoveredJobs.filter((job) => {
+      const resolveCountry =
+        args.resolveCountryForLocation ?? resolveCountryFromLocationText;
+      const shouldGeocodeMissingCountry =
+        Boolean(locationIntent.selectedCountry) && !locationIntent.proximity;
+
+      for (const job of discoveredJobs) {
         const evidence =
           job.locationEvidence ??
           buildLocationEvidence({
@@ -690,6 +735,51 @@ export async function discoverJobsStep(args: {
             sourceNotes: [`source:${job.source}`],
           });
         job.locationEvidence = evidence;
+
+        if (getExistingEvidenceCountry(evidence)) {
+          continue;
+        }
+
+        const locationText = evidence?.location ?? job.location;
+        const inferredCountry = inferCountryKeyFromLocationText(locationText);
+        if (inferredCountry) {
+          job.locationEvidence = attachCountryToEvidence(job, inferredCountry);
+          continue;
+        }
+
+        if (!shouldGeocodeMissingCountry || args.shouldCancel?.()) {
+          continue;
+        }
+
+        const preMatch = matchJobLocationIntent(job, locationIntent, {
+          nativeRadiusApplied:
+            sourcePlanBySource.get(job.source as ExtractorSourceId)
+              ?.usesNativeRadius ?? false,
+        });
+        if (preMatch.matched) {
+          continue;
+        }
+
+        if (locationText?.trim()) {
+          try {
+            const resolvedCountry = await resolveCountry(locationText);
+            if (resolvedCountry) {
+              job.locationEvidence = attachCountryToEvidence(
+                job,
+                resolvedCountry,
+              );
+            }
+          } catch (error) {
+            logger.debug("Forward geocoding lookup failed for job location", {
+              step: "discover-jobs",
+              error: sanitizeUnknown(error),
+            });
+          }
+        }
+      }
+
+      const locationFilterReasonCounts: Record<string, number> = {};
+      const locationFilteredJobs = discoveredJobs.filter((job) => {
         const match = matchJobLocationIntent(job, locationIntent, {
           nativeRadiusApplied:
             sourcePlanBySource.get(job.source as ExtractorSourceId)

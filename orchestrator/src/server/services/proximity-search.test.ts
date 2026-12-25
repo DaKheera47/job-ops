@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  clearLocationCountryCacheForTests,
   distanceMiles,
   resolveCountryAtPoint,
+  resolveCountryFromLocationText,
   resolveNearbyPlaceNames,
 } from "./proximity-search";
 
 describe("proximity search", () => {
   afterEach(() => {
+    clearLocationCountryCacheForTests();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -190,6 +193,84 @@ describe("proximity search", () => {
       "united kingdom",
       "united kingdom",
     ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("forward-geocodes city/state locations and caches normalized keys", async () => {
+    const fetchImpl = vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify([
+            {
+              address: {
+                city: "San Francisco",
+                state: "California",
+                country: "United States",
+                country_code: "us",
+              },
+            },
+          ]),
+          { status: 200 },
+        ),
+    );
+
+    await expect(
+      resolveCountryFromLocationText("San Francisco, CA", fetchImpl),
+    ).resolves.toBe("united states");
+    await expect(
+      resolveCountryFromLocationText("  san francisco,   ca  ", fetchImpl),
+    ).resolves.toBe("united states");
+    await expect(
+      resolveCountryFromLocationText("Remote - San Francisco, CA", fetchImpl),
+    ).resolves.toBe("united states");
+
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(fetchImpl.mock.calls[0]?.[0]).toContain(
+      "https://nominatim.openstreetmap.org/search?",
+    );
+  });
+
+  it("skips non-geographic locations without calling Nominatim", async () => {
+    const fetchImpl = vi.fn();
+
+    for (const value of [
+      null,
+      undefined,
+      "",
+      "   ",
+      "Remote",
+      "Worldwide",
+      "Hybrid",
+      "EMEA",
+      "N/A",
+    ]) {
+      await expect(
+        resolveCountryFromLocationText(value, fetchImpl),
+      ).resolves.toBeNull();
+    }
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("returns null on failed geocoder responses and retries after transient errors", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            { address: { country: "United States", country_code: "us" } },
+          ]),
+          { status: 200 },
+        ),
+      );
+
+    await expect(
+      resolveCountryFromLocationText("NYC", fetchImpl),
+    ).resolves.toBeNull();
+    await expect(
+      resolveCountryFromLocationText("NYC", fetchImpl),
+    ).resolves.toBe("united states");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });
