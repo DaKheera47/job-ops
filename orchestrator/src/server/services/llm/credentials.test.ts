@@ -12,6 +12,7 @@ describe("resolveLlmApiKey", () => {
     delete process.env.OPENROUTER_API_KEY;
     delete process.env.ORCAROUTER_API_KEY;
     delete process.env.API_ROUTE_API_KEY;
+    delete process.env.TRUSTEDROUTER_API_KEY;
   });
 
   afterEach(() => {
@@ -126,6 +127,27 @@ describe("resolveLlmApiKey", () => {
         allowEnvironmentCredentials: false,
       }),
     ).toBe("tenant-two-test");
+  });
+
+  it("uses the TrustedRouter key only when environment credentials are allowed", async () => {
+    process.env.TRUSTEDROUTER_API_KEY = "trustedrouter-platform-test";
+    const { resolveLlmApiKey } = await loadResolver();
+    expect(resolveLlmApiKey({ provider: "trustedrouter" })).toBe(
+      "trustedrouter-platform-test",
+    );
+    expect(
+      resolveLlmApiKey({
+        provider: "trustedrouter",
+        allowEnvironmentCredentials: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveLlmApiKey({
+        provider: "trustedrouter",
+        storedApiKey: "tenant-test",
+        allowEnvironmentCredentials: false,
+      }),
+    ).toBe("tenant-test");
   });
 
   it("does not fall through to any environment key when disabled", async () => {
