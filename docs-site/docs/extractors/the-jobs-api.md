@@ -7,13 +7,13 @@ sidebar_position: 12
 
 ## What it is
 
-Original website: [The Jobs API](https://thejobsapi.com)
+Original website: The [Jobs API](https://thejobsapi.com)
 
-This extractor searches [The Jobs API](https://thejobsapi.com/docs/jobs) with `GET https://api.thejobsapi.com/v1/jobs` and maps the results into job-ops. Each job arrives with its full description, so there is no second request per job.
+This extractor searches The [Jobs API](https://thejobsapi.com/docs/jobs) with `GET https://api.thejobsapi.com/v1/jobs` and maps the results into job-ops. Each job arrives with its full description, so there is no second request per job.
 
 The source stays hidden until you enable the sample or configure an account key.
 
-API reference: [The Jobs API docs](https://thejobsapi.com/docs)
+API reference: The [Jobs API](https://thejobsapi.com/docs) documentation
 
 ## Why it exists
 
