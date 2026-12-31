@@ -301,7 +301,8 @@ export const getEnabledSources = (
       !EXTRACTOR_SOURCE_METADATA[source].requiresCredentials ||
       (source === "ukvisajobs" && hasUkVisaJobsAuth) ||
       (source === "adzuna" && hasAdzunaAuth) ||
-      (source === "seek" && hasApifyToken)
+      (source === "seek" && hasApifyToken) ||
+      (source === "googlejobs" && hasApifyToken)
     ) {
       enabled.push(source);
     }
