@@ -43,6 +43,8 @@ The AI assistant is ephemeral. Closing the field assistant clears that short con
 
 AI field editing uses the same LLM connection, tailoring model overrides, writing style, and output language settings used by resume tailoring. It edits the reusable baseline resume only; job-specific rewrites still belong in job tailoring and Ghostwriter.
 
+Under **Languages**, enter an optional **Level** such as `B2` or `C1`. Leave it blank to omit the level from your PDF. Existing numeric levels are retained as text. **Skills** still use numeric levels.
+
 When Resume Studio changes, ready jobs with system-generated PDFs are queued for automatic regeneration. Until the queue catches up, those jobs show a `PDF stale` indicator and keep the old PDF available as **View old PDF** / **Download old PDF**.
 
 Current v1 scope:

@@ -339,7 +339,7 @@ describe("typst resume renderer", () => {
             url: null,
           },
         ],
-        languages: [{ language: "English", fluency: "Native", level: 5 }],
+        languages: [{ language: "English", fluency: "Native", level: "C1" }],
         interests: [{ name: "Climbing", keywords: ["Bouldering"] }],
         awards: [
           {
@@ -391,6 +391,7 @@ describe("typst resume renderer", () => {
     expect(typst).toContain("= Custom Fields");
     expect(typst).toContain("*Availability:* Open to relocation");
     expect(typst).toContain("= Languages");
+    expect(typst).toContain("Level C1");
     expect(typst).toContain("= Interests");
     expect(typst).toContain("= Awards");
     expect(typst).toContain("= Certifications");
@@ -532,7 +533,7 @@ describe("typst resume renderer", () => {
               url: "https://linkedin.com/in/janedoe",
             },
           ],
-          languages: [{ language: "English", fluency: "Native", level: 5 }],
+          languages: [{ language: "English", fluency: "Native", level: "C1" }],
           certifications: [
             {
               title: "AWS Solutions Architect",

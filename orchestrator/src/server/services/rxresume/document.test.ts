@@ -38,6 +38,27 @@ function mergeV5Documents(
 }
 
 describe("prepareReactiveResumeV5DocumentForExternalUse", () => {
+  it("preserves text and legacy language levels without inventing a default", () => {
+    const source = {
+      sections: {
+        languages: {
+          items: [" B2 ", "C1", 4, "", undefined].map((level) => ({
+            language: "English",
+            fluency: "",
+            level,
+          })),
+        },
+      },
+    };
+    const normalized = normalizeReactiveResumeV5Document(source);
+    const exported = prepareReactiveResumeV5DocumentForExternalUse(
+      normalized,
+    ) as V5ResumeData;
+    expect(exported.sections.languages.items.map((item) => item.level)).toEqual(
+      ["B2", "C1", "4", undefined, undefined],
+    );
+  });
+
   it("preserves semantic styles through template merging and export", () => {
     const template = buildV5Document();
     const stylesheet: NonNullable<V5ResumeData["metadata"]["stylesheet"]> = {

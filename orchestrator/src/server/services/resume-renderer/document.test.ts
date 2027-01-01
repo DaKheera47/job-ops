@@ -2,6 +2,24 @@ import { describe, expect, it } from "vitest";
 import { normalizeResumeJsonToLatexDocument } from "./document";
 
 describe("normalizeResumeJsonToLatexDocument", () => {
+  it("renders language levels as optional text", () => {
+    const document = normalizeResumeJsonToLatexDocument({
+      sections: {
+        languages: {
+          items: ["B2", " ", 3].map((level) => ({
+            language: "English",
+            level,
+          })),
+        },
+      },
+    });
+    expect(document.languages.map((item) => item.level)).toEqual([
+      "B2",
+      null,
+      "3",
+    ]);
+  });
+
   it("keeps every editable Resume Studio section in the renderer model", () => {
     const document = normalizeResumeJsonToLatexDocument({
       picture: {

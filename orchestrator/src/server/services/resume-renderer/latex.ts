@@ -399,9 +399,7 @@ function renderLanguagesSection(document: LatexResumeDocument): string {
   const lines = document.languages.map((item: LatexResumeLanguageItem) => {
     const detailParts = [
       item.fluency ? escapeForCommand(item.fluency) : "",
-      item.level !== null && item.level !== undefined
-        ? `Level ${escapeForCommand(String(item.level))}`
-        : "",
+      item.level ? `Level ${escapeForCommand(item.level)}` : "",
     ].filter(Boolean);
     const detail = detailParts.join(" | ");
     return detail

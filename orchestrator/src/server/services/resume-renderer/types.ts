@@ -41,7 +41,7 @@ export interface LatexResumeCustomFieldItem {
 export interface LatexResumeLanguageItem {
   language: string;
   fluency?: string | null;
-  level?: number | null;
+  level?: string | null;
 }
 
 export interface LatexResumeInterestItem {

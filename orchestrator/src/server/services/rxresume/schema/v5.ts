@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeLanguageLevel } from "../language-level";
 
 const templateNames = [
   "azurill",
@@ -142,7 +143,7 @@ export const interestItemSchema = baseItemSchema.extend({
 export const languageItemSchema = baseItemSchema.extend({
   language: z.string().min(1),
   fluency: z.string(),
-  level: z.number().min(0).max(5).catch(0),
+  level: z.preprocess(normalizeLanguageLevel, z.string().optional()),
 });
 
 export const profileItemSchema = baseItemSchema.extend({
