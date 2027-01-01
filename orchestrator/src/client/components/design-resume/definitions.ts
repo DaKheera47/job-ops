@@ -211,14 +211,18 @@ export const ITEM_DEFINITIONS: ItemDefinition[] = [
     fields: [
       { key: "language", label: "Language", type: "text" },
       { key: "fluency", label: "Fluency", type: "text" },
-      { key: "level", label: "Level", type: "number", min: 0, step: 1 },
+      {
+        key: "level",
+        label: "Level",
+        type: "text",
+        placeholder: "e.g. B2 or C1",
+      },
     ],
     createItem: () => ({
       id: createId(),
       hidden: false,
       language: "",
       fluency: "",
-      level: 3,
     }),
   },
   {

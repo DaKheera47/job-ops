@@ -1,4 +1,5 @@
 import type { ChatStyleManualLanguage } from "@shared/types";
+import { normalizeLanguageLevel } from "../rxresume/language-level";
 import type {
   LatexResumeContactItem,
   LatexResumeCustomFieldItem,
@@ -393,10 +394,7 @@ function buildLanguageItems(resumeJson: RecordLike): LatexResumeLanguageItem[] {
   return getVisibleSectionItems(resumeJson, "languages").map((item) => ({
     language: toText(item.language, "Language"),
     fluency: toText(item.fluency).trim() || null,
-    level:
-      typeof item.level === "number" && Number.isFinite(item.level)
-        ? item.level
-        : null,
+    level: normalizeLanguageLevel(item.level) ?? null,
   }));
 }
 

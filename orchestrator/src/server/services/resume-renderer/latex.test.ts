@@ -246,7 +246,7 @@ describe("latex resume renderer", () => {
             url: null,
           },
         ],
-        languages: [{ language: "English", fluency: "Native", level: 5 }],
+        languages: [{ language: "English", fluency: "Native", level: "C1" }],
         interests: [{ name: "Climbing", keywords: ["Bouldering"] }],
         awards: [
           {
@@ -302,6 +302,7 @@ describe("latex resume renderer", () => {
       "\\textbf{Eligibility}{: Eligible to work in the UK}",
     );
     expect(latex).toContain("\\section{Languages}");
+    expect(latex).toContain("Level C1");
     expect(latex).toContain("\\section{Interests}");
     expect(latex).toContain("\\section{Awards}");
     expect(latex).toContain("\\section{Certifications}");

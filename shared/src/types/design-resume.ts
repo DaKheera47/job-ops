@@ -123,7 +123,7 @@ export interface ReactiveResumeV5SkillItem extends ReactiveResumeV5BaseItem {
 export interface ReactiveResumeV5LanguageItem extends ReactiveResumeV5BaseItem {
   language: string;
   fluency: string;
-  level: number;
+  level?: string;
 }
 
 export interface ReactiveResumeV5InterestItem extends ReactiveResumeV5BaseItem {

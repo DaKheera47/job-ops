@@ -1,5 +1,6 @@
 import { createId } from "@paralleldrive/cuid2";
 import { resolveTracerPublicBaseUrl } from "@server/services/tracer-links";
+import { normalizeLanguageLevel } from "./language-level";
 import {
   defaultV5ResumeData,
   metadataSchema,
@@ -638,7 +639,7 @@ export function normalizeReactiveResumeV5Document(
             hidden: resolveHidden(record, true),
             language: toText(record.language ?? record.name),
             fluency: toText(record.fluency ?? record.description),
-            level: toNumber(record.level, 0),
+            level: normalizeLanguageLevel(record.level),
           };
         }),
       },
