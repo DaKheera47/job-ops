@@ -446,6 +446,7 @@ function renderOrderedCoreSections(
   metaSize: string,
 ): string[] {
   const sectionOrder = document.sectionOrder ?? [
+    "basics-custom-fields",
     "profiles",
     "experience",
     "education",
@@ -460,6 +461,7 @@ function renderOrderedCoreSections(
     "references",
   ];
   const builders: Record<LatexResumeOrderedSectionKey, () => string> = {
+    "basics-custom-fields": () => renderCustomFieldsSection(document),
     profiles: () => renderProfilesSection(document),
     experience: () =>
       renderEntrySection({
@@ -586,7 +588,6 @@ export function buildTypstDocument(
       : "";
   const body = [
     renderSummarySection(document),
-    renderCustomFieldsSection(document),
     ...renderOrderedCoreSections(document, titles, tokens.entryMetaSize),
   ]
     .filter(Boolean)

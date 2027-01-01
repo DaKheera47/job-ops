@@ -201,11 +201,26 @@ describe("latex resume renderer", () => {
             bullets: ["Built deployment tooling"],
           },
         ],
-        sectionOrder: ["skills", "projects", "experience", "education"],
+        customFieldItems: [
+          { title: "Eligibility", text: "Eligible", url: null },
+        ],
+        sectionOrder: [
+          "skills",
+          "basics-custom-fields",
+          "projects",
+          "experience",
+          "education",
+        ],
       },
       "__BODY__",
     );
 
+    expect(latex.indexOf("Technical Skills")).toBeLessThan(
+      latex.indexOf("Custom Fields"),
+    );
+    expect(latex.indexOf("Custom Fields")).toBeLessThan(
+      latex.indexOf("Projects"),
+    );
     expect(latex.indexOf("\\section{Technical Skills}")).toBeLessThan(
       latex.indexOf("\\section{Projects}"),
     );

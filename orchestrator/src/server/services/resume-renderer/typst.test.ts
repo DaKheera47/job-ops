@@ -216,12 +216,27 @@ describe("typst resume renderer", () => {
             bullets: ["Built deployment tooling"],
           },
         ],
-        sectionOrder: ["skills", "projects", "experience", "education"],
+        customFieldItems: [
+          { title: "Eligibility", text: "Eligible", url: null },
+        ],
+        sectionOrder: [
+          "skills",
+          "basics-custom-fields",
+          "projects",
+          "experience",
+          "education",
+        ],
       },
       "__BODY__",
       tokens,
     );
 
+    expect(typst.indexOf("Technical Skills")).toBeLessThan(
+      typst.indexOf("Custom Fields"),
+    );
+    expect(typst.indexOf("Custom Fields")).toBeLessThan(
+      typst.indexOf("Projects"),
+    );
     expect(typst.indexOf("= Technical Skills")).toBeLessThan(
       typst.indexOf("= Projects"),
     );

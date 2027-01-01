@@ -37,6 +37,8 @@ Resume Studio reduces that dependency by letting you:
 5. Watch for the local save indicator in the header.
 6. Use **Export** when you want the current Reactive Resume v5 JSON.
 
+Drag **Custom Fields** among the other resume sections to move the entire block in the preview and PDF. Until you move it, it appears immediately after the summary.
+
 AI-assisted field editing is available for writing-heavy fields such as headline, summary, item names/titles/positions, rich descriptions, and skill keywords. It is not shown for contact details, URLs, picture settings, icons, toggles, or numeric style fields.
 
 The AI assistant is ephemeral. Closing the field assistant clears that short conversation. Empty fields are filled automatically when the AI response arrives; fields that already contain content show an **Apply** action so you can review the suggestion before it changes the resume.

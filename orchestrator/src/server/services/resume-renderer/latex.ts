@@ -452,6 +452,7 @@ function renderOrderedCoreSections(
   titles: ReturnType<typeof getLatexResumeSectionTitles>,
 ): string[] {
   const sectionOrder = document.sectionOrder ?? [
+    "basics-custom-fields",
     "profiles",
     "experience",
     "education",
@@ -466,6 +467,7 @@ function renderOrderedCoreSections(
     "references",
   ];
   const builders: Record<LatexResumeOrderedSectionKey, () => string> = {
+    "basics-custom-fields": () => renderCustomFieldsSection(document),
     profiles: () => renderProfilesSection(document),
     experience: () =>
       renderEntrySection({
@@ -543,7 +545,6 @@ export function buildLatexDocument(
     : "";
   const body = [
     renderSummarySection(document),
-    renderCustomFieldsSection(document),
     ...renderOrderedCoreSections(document, titles),
   ]
     .filter(Boolean)

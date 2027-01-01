@@ -29,7 +29,6 @@ import { ITEM_DEFINITIONS, type ItemDefinition } from "./definitions";
 import {
   asArray,
   asRecord,
-  getOrderedDefinitions,
   getSectionOrder,
   REORDERABLE_SECTION_KEYS,
   setByPath,
@@ -264,8 +263,8 @@ export function DesignResumeRail({
     resetDragState();
   };
 
-  const orderedDefinitions = useMemo(() => {
-    return getOrderedDefinitions(resumeJson, ITEM_DEFINITIONS);
+  const sectionOrder = useMemo(() => {
+    return getSectionOrder(resumeJson);
   }, [resumeJson]);
   const basics = (asRecord(resumeJson.basics) ?? {}) as Record<string, unknown>;
   const picture = (asRecord(resumeJson.picture) ?? {}) as Record<
@@ -548,20 +547,6 @@ export function DesignResumeRail({
       </DesignResumeSection>
 
       <DesignResumeSection
-        value="basics-custom-fields"
-        title={customFieldsTitle}
-        subtitle="Add extra links or short details near your contact info."
-        badge={customFields.length === 0 ? "Empty" : `${customFields.length}`}
-      >
-        <BasicsCustomFieldsSection
-          title={customFieldsTitle}
-          customFields={customFields}
-          onUpdateTitle={updateCustomFieldsTitle}
-          onChange={updateCustomFields}
-        />
-      </DesignResumeSection>
-
-      <DesignResumeSection
         value="summary"
         title="Summary"
         subtitle="Write the short intro that appears near the top of your resume."
@@ -575,34 +560,49 @@ export function DesignResumeRail({
 
       <div className="my-1 border-t border-border/40" />
 
-      {orderedDefinitions.map((definition) => {
-        const isReorderable = REORDERABLE_SECTION_KEYS.includes(definition.key);
-        return (
+      {sectionOrder.map((key) => {
+        const dragProps = {
+          isDragging: draggingKey === key,
+          isDragTarget: dragOverKey === key && draggingKey !== key,
+          dragHandleProps: {
+            onDragStart: (event: React.DragEvent<HTMLButtonElement>) =>
+              handleDragStart(event, key),
+            onDragEnd: handleDragEnd,
+          },
+          onDragOver: (event: React.DragEvent<HTMLDivElement>) =>
+            handleDragOver(event, key),
+          onDrop: (event: React.DragEvent<HTMLDivElement>) =>
+            handleDrop(event, key),
+        };
+        if (key === "basics-custom-fields") {
+          return (
+            <DesignResumeSection
+              key={key}
+              value={key}
+              {...dragProps}
+              title={customFieldsTitle}
+              subtitle="Add extra links or short details."
+              badge={
+                customFields.length === 0 ? "Empty" : `${customFields.length}`
+              }
+            >
+              <BasicsCustomFieldsSection
+                title={customFieldsTitle}
+                customFields={customFields}
+                onUpdateTitle={updateCustomFieldsTitle}
+                onChange={updateCustomFields}
+              />
+            </DesignResumeSection>
+          );
+        }
+        const definition = ITEM_DEFINITIONS.find((item) => item.key === key);
+        return definition ? (
           <DesignResumeListSection
-            key={definition.key}
+            key={key}
             {...getListSectionProps(definition)}
-            isDragging={draggingKey === definition.key}
-            isDragTarget={
-              dragOverKey === definition.key && draggingKey !== definition.key
-            }
-            dragHandleProps={
-              isReorderable
-                ? {
-                    onDragStart: (e) => handleDragStart(e, definition.key),
-                    onDragEnd: handleDragEnd,
-                  }
-                : undefined
-            }
-            onDragOver={
-              isReorderable
-                ? (e) => handleDragOver(e, definition.key)
-                : undefined
-            }
-            onDrop={
-              isReorderable ? (e) => handleDrop(e, definition.key) : undefined
-            }
+            {...dragProps}
           />
-        );
+        ) : null;
       })}
     </Accordion>
   );

@@ -102,6 +102,7 @@ export function getDesignResumeDialogItem(
 }
 
 export const REORDERABLE_SECTION_KEYS = [
+  "basics-custom-fields",
   "profiles",
   "experience",
   "education",
@@ -136,6 +137,9 @@ export function getSectionOrder(resumeJson: Record<string, unknown>): string[] {
     }
   }
 
+  if (!order.includes("basics-custom-fields"))
+    order.unshift("basics-custom-fields");
+
   for (const key of REORDERABLE_SECTION_KEYS) {
     if (!order.includes(key)) {
       order.push(key);
@@ -143,23 +147,4 @@ export function getSectionOrder(resumeJson: Record<string, unknown>): string[] {
   }
 
   return order;
-}
-
-export function getOrderedDefinitions(
-  resumeJson: Record<string, unknown>,
-  definitions: ItemDefinition[],
-): ItemDefinition[] {
-  const order = getSectionOrder(resumeJson);
-  const reorderableDefs = definitions.filter((d) =>
-    REORDERABLE_SECTION_KEYS.includes(d.key),
-  );
-  reorderableDefs.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
-
-  let reorderableIndex = 0;
-  return definitions.map((d) => {
-    if (REORDERABLE_SECTION_KEYS.includes(d.key)) {
-      return reorderableDefs[reorderableIndex++];
-    }
-    return d;
-  });
 }

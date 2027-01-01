@@ -278,154 +278,174 @@
   cv-summary(data.summary)
 }
 
-#if data.experience.len() > 0 {
-  cv-experience(data.experience)
-}
-
-#if data.skills.len() > 0 {
-  cv-skills(data.skills)
-}
-
-#if data.projects.len() > 0 {
-  cv-projects(data.projects)
-}
-
-#if data.education.len() > 0 {
-  cv-education(data.education)
-}
-
-#extra-section(
-  text-of(section-titles.at("profiles", default: "Profiles")),
-  profile-items.map(item =>
-    line-entry(
-      text-of-item(item, "network"),
-      link-or-text(
-        if text-of-item(item, "username") != "" {
-          text-of-item(item, "username")
-        } else {
-          text-of-item(item, "url")
-        },
-        text-of-item(item, "url"),
+#let sections = (
+  "experience": [
+    #if data.experience.len() > 0 {
+      cv-experience(data.experience)
+    }
+  ],
+  "skills": [
+    #if data.skills.len() > 0 {
+      cv-skills(data.skills)
+    }
+  ],
+  "projects": [
+    #if data.projects.len() > 0 {
+      cv-projects(data.projects)
+    }
+  ],
+  "education": [
+    #if data.education.len() > 0 {
+      cv-education(data.education)
+    }
+  ],
+  "profiles": [
+    #extra-section(
+      text-of(section-titles.at("profiles", default: "Profiles")),
+      profile-items.map(item =>
+        line-entry(
+          text-of-item(item, "network"),
+          link-or-text(
+            if text-of-item(item, "username") != "" {
+              text-of-item(item, "username")
+            } else {
+              text-of-item(item, "url")
+            },
+            text-of-item(item, "url"),
+          ),
+        ),
       ),
-    ),
-  ),
-)
-
-#extra-section(
-  text-of(section-titles.at("customFields", default: "Custom Fields")),
-  custom-field-items.map(item =>
-    line-entry(
-      if text-of-item(item, "title") != "" and text-of-item(item, "title") != text-of-item(item, "text") {
-        strong(text-of-item(item, "title"))
-      } else if text-of-item(item, "title") != "" {
-        text-of-item(item, "title")
-      } else {
-        text-of-item(item, "text")
-      },
-      if text-of-item(item, "url") != "" {
-        if text-of-item(item, "title") != "" and text-of-item(item, "title") != text-of-item(item, "text") {
+    )
+  ],
+  "basics-custom-fields": [
+    #extra-section(
+      text-of(section-titles.at("customFields", default: "Custom Fields")),
+      custom-field-items.map(item =>
+        line-entry(
+          if text-of-item(item, "title") != "" and text-of-item(item, "title") != text-of-item(item, "text") {
+            strong(text-of-item(item, "title"))
+          } else if text-of-item(item, "title") != "" {
+            text-of-item(item, "title")
+          } else {
+            text-of-item(item, "text")
+          },
+          if text-of-item(item, "url") != "" {
+            if text-of-item(item, "title") != "" and text-of-item(item, "title") != text-of-item(item, "text") {
+              [
+                #link-or-text(text-of-item(item, "text"), text-of-item(item, "url"))
+              ]
+            } else {
+              [
+                #link(text-of-item(item, "url"))[#text-of-item(item, "url")]
+              ]
+            }
+          } else if text-of-item(item, "title") != "" and text-of-item(item, "title") != text-of-item(item, "text") {
+            [
+              #text-of-item(item, "text")
+            ]
+          } else {
+            []
+          },
+        ),
+      ),
+    )
+  ],
+  "languages": [
+    #extra-section(
+      text-of(section-titles.at("languages", default: "Languages")),
+      list-of(source.at("languages", default: ())).map(item =>
+        line-entry(
+          text-of-item(item, "language"),
           [
-            #link-or-text(text-of-item(item, "text"), text-of-item(item, "url"))
-          ]
-        } else {
-          [
-            #link(text-of-item(item, "url"))[#text-of-item(item, "url")]
-          ]
-        }
-      } else if text-of-item(item, "title") != "" and text-of-item(item, "title") != text-of-item(item, "text") {
-        [
-          #text-of-item(item, "text")
-        ]
-      } else {
-        []
-      },
-    ),
-  ),
+            #if text-of-item(item, "fluency") != "" [
+              #text-of-item(item, "fluency")
+            ]
+            #if with-default(item.at("level", default: none), none) != none [
+              #if text-of-item(item, "fluency") != "" [#h(6pt)|#h(6pt)]
+              Level #with-default(item.at("level", default: 0), 0)
+            ]
+          ],
+        ),
+      ),
+    )
+  ],
+  "interests": [
+    #extra-section(
+      text-of(section-titles.at("interests", default: "Interests")),
+      list-of(source.at("interests", default: ())).map(item =>
+        line-entry(
+          text-of-item(item, "name"),
+          list-of(item.at("keywords", default: ())).join(", "),
+        ),
+      ),
+    )
+  ],
+  "awards": [
+    #extra-section(
+      text-of(section-titles.at("awards", default: "Awards")),
+      list-of(source.at("awards", default: ())).map(entry =>
+        timeline-entry(
+          linked-entry-label(entry, text-of-item(entry, "title")),
+          subtitle: text-of-item(entry, "subtitle"),
+          date: text-of-item(entry, "date"),
+          trailing: bullet-trailing(entry),
+        ),
+      ),
+    )
+  ],
+  "certifications": [
+    #extra-section(
+      text-of(section-titles.at("certifications", default: "Certifications")),
+      list-of(source.at("certifications", default: ())).map(entry =>
+        timeline-entry(
+          linked-entry-label(entry, text-of-item(entry, "title")),
+          subtitle: text-of-item(entry, "subtitle"),
+          date: text-of-item(entry, "date"),
+          trailing: bullet-trailing(entry),
+        ),
+      ),
+    )
+  ],
+  "publications": [
+    #extra-section(
+      text-of(section-titles.at("publications", default: "Publications")),
+      list-of(source.at("publications", default: ())).map(entry =>
+        timeline-entry(
+          linked-entry-label(entry, text-of-item(entry, "title")),
+          subtitle: text-of-item(entry, "subtitle"),
+          date: text-of-item(entry, "date"),
+          trailing: bullet-trailing(entry),
+        ),
+      ),
+    )
+  ],
+  "volunteer": [
+    #extra-section(
+      text-of(section-titles.at("volunteer", default: "Volunteer")),
+      list-of(source.at("volunteer", default: ())).map(entry =>
+        timeline-entry(
+          linked-entry-label(entry, text-of-item(entry, "title")),
+          subtitle: text-of-item(entry, "subtitle"),
+          date: text-of-item(entry, "date"),
+          trailing: bullet-trailing(entry),
+        ),
+      ),
+    )
+  ],
+  "references": [
+    #extra-section(
+      text-of(section-titles.at("references", default: "References")),
+      list-of(source.at("references", default: ())).map(entry =>
+        timeline-entry(
+          linked-entry-label(entry, text-of-item(entry, "title")),
+          subtitle: text-of-item(entry, "subtitle"),
+          trailing: bullet-trailing(entry),
+        ),
+      ),
+    )
+  ],
 )
 
-#extra-section(
-  text-of(section-titles.at("languages", default: "Languages")),
-  list-of(source.at("languages", default: ())).map(item =>
-    line-entry(
-      text-of-item(item, "language"),
-      [
-        #if text-of-item(item, "fluency") != "" [
-          #text-of-item(item, "fluency")
-        ]
-        #if with-default(item.at("level", default: none), none) != none [
-          #if text-of-item(item, "fluency") != "" [#h(6pt)|#h(6pt)]
-          Level #with-default(item.at("level", default: 0), 0)
-        ]
-      ],
-    ),
-  ),
-)
-
-#extra-section(
-  text-of(section-titles.at("interests", default: "Interests")),
-  list-of(source.at("interests", default: ())).map(item =>
-    line-entry(
-      text-of-item(item, "name"),
-      list-of(item.at("keywords", default: ())).join(", "),
-    ),
-  ),
-)
-
-#extra-section(
-  text-of(section-titles.at("awards", default: "Awards")),
-  list-of(source.at("awards", default: ())).map(entry =>
-    timeline-entry(
-      linked-entry-label(entry, text-of-item(entry, "title")),
-      subtitle: text-of-item(entry, "subtitle"),
-      date: text-of-item(entry, "date"),
-      trailing: bullet-trailing(entry),
-    ),
-  ),
-)
-
-#extra-section(
-  text-of(section-titles.at("certifications", default: "Certifications")),
-  list-of(source.at("certifications", default: ())).map(entry =>
-    timeline-entry(
-      linked-entry-label(entry, text-of-item(entry, "title")),
-      subtitle: text-of-item(entry, "subtitle"),
-      date: text-of-item(entry, "date"),
-      trailing: bullet-trailing(entry),
-    ),
-  ),
-)
-
-#extra-section(
-  text-of(section-titles.at("publications", default: "Publications")),
-  list-of(source.at("publications", default: ())).map(entry =>
-    timeline-entry(
-      linked-entry-label(entry, text-of-item(entry, "title")),
-      subtitle: text-of-item(entry, "subtitle"),
-      date: text-of-item(entry, "date"),
-      trailing: bullet-trailing(entry),
-    ),
-  ),
-)
-
-#extra-section(
-  text-of(section-titles.at("volunteer", default: "Volunteer")),
-  list-of(source.at("volunteer", default: ())).map(entry =>
-    timeline-entry(
-      linked-entry-label(entry, text-of-item(entry, "title")),
-      subtitle: text-of-item(entry, "subtitle"),
-      date: text-of-item(entry, "date"),
-      trailing: bullet-trailing(entry),
-    ),
-  ),
-)
-
-#extra-section(
-  text-of(section-titles.at("references", default: "References")),
-  list-of(source.at("references", default: ())).map(entry =>
-    timeline-entry(
-      linked-entry-label(entry, text-of-item(entry, "title")),
-      subtitle: text-of-item(entry, "subtitle"),
-      trailing: bullet-trailing(entry),
-    ),
-  ),
-)
+#for key in source.at("sectionOrder", default: sections.keys()) {
+  sections.at(key, default: [])
+}
