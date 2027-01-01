@@ -116,7 +116,71 @@ volumes:
   codex-home:
 ```
 
-No environment variables are required to boot.
+The default self-hosted service can start without credentials. Supply credentials for the features you enable.
+
+| Feature | Runtime credentials |
+| --- | --- |
+| LLM API providers | Set `LLM_API_KEY` for the selected provider (including OpenAI or Gemini). When it is unset, OpenRouter reads `OPENROUTER_API_KEY`, OrcaRouter reads `ORCAROUTER_API_KEY`, Requesty reads `REQUESTY_API_KEY`, API Route reads `API_ROUTE_API_KEY`, and Atlas Cloud reads `ATLASCLOUD_API_KEY`. Each needs only its own key. |
+| LiteLLM proxy | If the proxy requires a virtual key, use `LLM_API_KEY` or its fallback `LITELLM_API_KEY`. |
+| CLI providers | Gemini CLI supports CLI sign-in or `GEMINI_API_KEY`. Claude CLI accepts `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. For Codex, sign in and persist the Codex home volume. |
+| Initial admin account | Supply `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` together to seed the account, or create it during onboarding. |
+| Session signing | Optionally set `JWT_SECRET` (at least 32 characters). When absent, JobOps generates a secret on first use and persists it in `DATA_DIR/jwt-secret`. |
+| Webhooks | Optionally set `WEBHOOK_SECRET`. External callers of `POST /api/webhook/trigger` send it as `Authorization: Bearer <secret>`. JobOps sends the same header on outbound pipeline and job-completion webhooks. When unset, the trigger route requires a signed-in session and outbound webhooks omit the `Authorization` header. |
+| Gmail Tracking Inbox | Set both `GMAIL_OAUTH_CLIENT_ID` and `GMAIL_OAUTH_CLIENT_SECRET`. Set `GMAIL_OAUTH_REDIRECT_URI` to override the callback URL. |
+| Google or GitHub SSO | For Google, configure `SSO_GOOGLE_CLIENT_ID` and `SSO_GOOGLE_CLIENT_SECRET`. For GitHub, configure `SSO_GITHUB_CLIENT_ID` and `SSO_GITHUB_CLIENT_SECRET`. Each client ID enables its provider. |
+| Generic OIDC SSO | Set `SSO_OIDC_ISSUER_URL` and `SSO_OIDC_CLIENT_ID` together. Add `SSO_OIDC_CLIENT_SECRET` for a confidential client. A public client uses PKCE. |
+| Reactive Resume | Use `RXRESUME_API_KEY` for v5 API access. Set `RXRESUME_URL` when using your own instance. |
+| Job sources | Adzuna needs both `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`. UKVisaJobs automatic login needs both `UKVISAJOBS_EMAIL` and `UKVISAJOBS_PASSWORD`. Seek needs `APIFY_TOKEN`. |
+
+### Load credentials from a host-managed file
+
+For a deployment managed by chezmoi and Bitwarden Secrets Manager (BWS), replace the optional `./.env` entry under the service with this required file:
+
+```yaml
+services:
+  job-ops:
+    env_file:
+      - path: /etc/jobops/runtime.env
+        required: true
+```
+
+1. Keep the BWS access token with the host renderer. Have the helper render only the enabled features' JobOps variable names as Compose-compatible `KEY=value` lines. Quote literal values containing dollar signs or other special characters according to Compose env-file syntax.
+2. Render to a temporary file in `/etc/jobops`, outside the checkout and image build context. Create it with mode `0600` and the deployment account as owner. After a successful render, atomically rename it to `/etc/jobops/runtime.env`. On failure, discard the temporary file and retain the previous version.
+3. After rotation, run `docker compose up -d --force-recreate job-ops` so the service receives the new values.
+
+#### Test the file contract
+
+Run this smoke test in a disposable directory on a Docker host. It uses a dummy file and checks a nonsecret sentinel after rotation.
+
+```sh
+(
+  set -eu
+  work=$(mktemp -d)
+  cd "$work"
+  trap 'docker compose down >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+  cat >compose.yaml <<'YAML'
+services:
+  job-ops:
+    image: busybox:1.36
+    command: ["sleep", "3600"]
+    env_file:
+      - path: ./runtime.env
+        required: true
+YAML
+  if docker compose config --quiet; then exit 1; fi
+  umask 077
+  echo 'JOBOPS_SENTINEL=initial' >runtime.tmp
+  mv runtime.tmp runtime.env
+  docker compose config --quiet
+  docker compose up -d job-ops
+  echo 'JOBOPS_SENTINEL=rotated' >runtime.tmp
+  mv runtime.tmp runtime.env
+  docker compose up -d --force-recreate job-ops
+  docker compose exec -T job-ops sh -c 'test "$JOBOPS_SENTINEL" = rotated'
+)
+```
+
+### Start JobOps
 
 ```bash
 docker compose up -d
@@ -130,17 +194,9 @@ To build locally instead:
 docker compose up -d --build
 ```
 
-If GitHub rate limits the Camoufox download during local builds, set an
-optional `GITHUB_TOKEN` in your shell or `.env` first:
-
-```bash
-echo "GITHUB_TOKEN=ghp_your_token_here" >> .env
-docker compose up -d --build
-```
-
-JobOps passes this token to the Docker build as a BuildKit secret only for the
-Camoufox download step. It is not stored in the runtime container
-environment.
+If GitHub rate limits the Camoufox download during a local build, supply
+`GITHUB_TOKEN` in the build shell. Compose passes it to BuildKit as the optional
+`github_token` build secret. Keep it out of the service env file.
 
 ## 2) Access the app and onboard
 
@@ -160,6 +216,14 @@ Search terms are not part of onboarding. Choose or edit them when starting your 
 Settings and user accounts are saved to the local database. If you are upgrading an older single-user install, JobOps migrates existing rows into one default private workspace. When `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` are present during that migration, they seed the first system admin account; otherwise onboarding requires first-run account setup before private APIs are usable.
 
 System admins can create more users from **Settings → Environment & Workspaces**. Each created user receives a separate private workspace with isolated jobs, settings, resumes, integrations, PDFs, pipeline runs, chat, analytics, and post-application data.
+
+### Verify the slim-image deployment
+
+After onboarding, check the slim image through its deployed URL with demo mode disabled:
+
+1. Request `GET /health` through the public hostname and expect HTTP 200.
+2. Request `GET /api/jobs` without a session and expect HTTP 401.
+3. Sign in at the same URL and open the jobs list. In the browser's Network panel, confirm the authenticated `GET /api/jobs` returns HTTP 200 and a response with `ok: true`.
 
 ## Hosted single-tenant mode
 
@@ -235,7 +299,7 @@ In Google Cloud:
 
 ### 3) Restart and connect
 
-- Restart container
+- Recreate the service with `docker compose up -d --force-recreate job-ops`
 - Open Tracking Inbox and click **Connect Gmail**
 
 For a full step-by-step setup, exact scope requirements, and troubleshooting, see:
