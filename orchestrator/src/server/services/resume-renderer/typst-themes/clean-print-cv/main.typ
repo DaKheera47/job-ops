@@ -174,17 +174,23 @@
   text-of-item(item, "url") == "" and not is-email(item)
 }
 
-#let extra-section(title, entries) = {
+#let compact-sections = list-of(source.at("compactSections", default: ()))
+
+#let extra-section(title, entries, compact: false) = {
   if entries.len() == 0 {
     []
   } else [
     #v(1.05em)
     #text(weight: "bold", size: 1.05em)[#title]
     #v(0.35em)
-    #for entry in entries [
-      #entry
-      #v(0.45em)
-    ]
+    #if compact {
+      entries.join([ · ])
+    } else {
+      for entry in entries [
+        #entry
+        #v(0.45em)
+      ]
+    }
   ]
 }
 
@@ -283,7 +289,15 @@
 }
 
 #if data.skills.len() > 0 {
-  cv-skills(data.skills)
+  if "skills" in compact-sections {
+    extra-section(
+      text-of(section-titles.at("skills", default: "Skills")),
+      data.skills.map(group => line-entry(group.category, group.items.join(", "))),
+      compact: true,
+    )
+  } else {
+    cv-skills(data.skills)
+  }
 }
 
 #if data.projects.len() > 0 {
@@ -309,6 +323,7 @@
       ),
     ),
   ),
+  compact: "profiles" in compact-sections,
 )
 
 #extra-section(
@@ -341,6 +356,7 @@
       },
     ),
   ),
+  compact: "customFields" in compact-sections,
 )
 
 #extra-section(
@@ -359,6 +375,7 @@
       ],
     ),
   ),
+  compact: "languages" in compact-sections,
 )
 
 #extra-section(
@@ -369,6 +386,7 @@
       list-of(item.at("keywords", default: ())).join(", "),
     ),
   ),
+  compact: "interests" in compact-sections,
 )
 
 #extra-section(

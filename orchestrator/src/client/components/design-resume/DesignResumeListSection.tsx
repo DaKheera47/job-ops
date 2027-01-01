@@ -70,6 +70,7 @@ function getDeviceLayout(): "mobile" | "desktop" {
 }
 
 type DesignResumeListSectionProps = {
+  compactControl?: React.ReactNode;
   definition: ItemDefinition;
   items: Record<string, unknown>[];
   onAdd: () => void;
@@ -378,6 +379,7 @@ export function DesignResumeListSectionContent({
   onAdd,
   onEdit,
   onUpdateItems,
+  compactControl,
   projectPolicy,
 }: DesignResumeListSectionProps) {
   const [pendingRemovalIndex, setPendingRemovalIndex] = useState<number | null>(
@@ -514,6 +516,7 @@ export function DesignResumeListSectionContent({
               Add
             </Button>
           </div>
+          {compactControl}
           {showProjectPolicyControls ? (
             <div className="flex items-center gap-2 w-full">
               <Tip

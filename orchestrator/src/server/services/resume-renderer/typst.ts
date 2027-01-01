@@ -351,12 +351,17 @@ function renderSkillsSection(document: LatexResumeDocument): string {
       );
       return `*${escapeTypstText(group.name)}:* ${keywords.join(", ")}`;
     })
-    .join(" \\\n");
+    .join(document.compactSections?.includes("skills") ? " · " : " \\\n");
   return [`= ${escapeTypstText(titles.skills)}`, items].join("\n\n");
 }
 
-function renderLineSection(title: string, lines: string[]): string {
+function renderLineSection(
+  title: string,
+  lines: string[],
+  compact = false,
+): string {
   if (lines.length === 0) return "";
+  if (compact) return `= ${escapeTypstText(title)}\n\n${lines.join(" · ")}`;
   return [
     `= ${escapeTypstText(title)}`,
     ...lines.map((line) => `- ${line}`),
@@ -374,7 +379,11 @@ function renderProfilesSection(document: LatexResumeDocument): string {
     );
     return `*${label}:* ${value}`;
   });
-  return renderLineSection(titles.profiles, lines);
+  return renderLineSection(
+    titles.profiles,
+    lines,
+    document.compactSections?.includes("profiles"),
+  );
 }
 
 function renderCustomFieldsSection(document: LatexResumeDocument): string {
@@ -392,7 +401,11 @@ function renderCustomFieldsSection(document: LatexResumeDocument): string {
       return `*${escapeTypstText(item.title)}:* ${value}`;
     },
   );
-  return renderLineSection(titles.customFields, lines);
+  return renderLineSection(
+    titles.customFields,
+    lines,
+    document.compactSections?.includes("customFields"),
+  );
 }
 
 function renderLanguagesSection(document: LatexResumeDocument): string {
@@ -407,7 +420,11 @@ function renderLanguagesSection(document: LatexResumeDocument): string {
       ? `*${escapeTypstText(item.language)}:* ${detail}`
       : `*${escapeTypstText(item.language)}*`;
   });
-  return renderLineSection(titles.languages, lines);
+  return renderLineSection(
+    titles.languages,
+    lines,
+    document.compactSections?.includes("languages"),
+  );
 }
 
 function renderInterestsSection(document: LatexResumeDocument): string {
@@ -419,7 +436,11 @@ function renderInterestsSection(document: LatexResumeDocument): string {
       ? `*${escapeTypstText(item.name)}:* ${keywords.join(", ")}`
       : `*${escapeTypstText(item.name)}*`;
   });
-  return renderLineSection(titles.interests, lines);
+  return renderLineSection(
+    titles.interests,
+    lines,
+    document.compactSections?.includes("interests"),
+  );
 }
 
 function renderPictureBlock(document: LatexResumeDocument): string {

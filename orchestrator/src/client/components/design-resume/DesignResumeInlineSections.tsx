@@ -318,6 +318,7 @@ export function BasicsSection({
 }
 
 type BasicsCustomFieldsSectionProps = {
+  compactControl?: React.ReactNode;
   title: string;
   customFields: Record<string, unknown>[];
   onUpdateTitle: (title: string) => void;
@@ -327,6 +328,7 @@ type BasicsCustomFieldsSectionProps = {
 export function BasicsCustomFieldsSection({
   title,
   customFields,
+  compactControl,
   onUpdateTitle,
   onChange,
 }: BasicsCustomFieldsSectionProps) {
@@ -355,6 +357,7 @@ export function BasicsCustomFieldsSection({
           className={fieldClassName}
         />
       </div>
+      {compactControl}
       {customFields.map((field, index) => (
         <div
           key={toText(field.id, `field-${index}`)}

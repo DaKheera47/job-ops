@@ -1,4 +1,5 @@
 import type { ChatStyleManualLanguage } from "@shared/types";
+import { COMPACT_RESUME_SECTIONS } from "@shared/types";
 import type {
   LatexResumeContactItem,
   LatexResumeCustomFieldItem,
@@ -486,6 +487,9 @@ export function normalizeResumeJsonToLatexDocument(
     headline: toText(basics.headline).trim() || null,
     location: toText(basics.location).trim() || null,
     picture: buildPicture(record),
+    compactSections: COMPACT_RESUME_SECTIONS.filter((key) =>
+      asArray(asRecord(record.metadata)?.compactSections).includes(key),
+    ),
     contactItems: buildContactItems(record),
     profileItems: buildProfileItems(record),
     customFieldItems: buildCustomFieldItems(record),

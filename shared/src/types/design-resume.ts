@@ -316,8 +316,18 @@ export interface ReactiveResumeV5StyleRule {
   slots: Record<string, Record<string, string | number>>;
 }
 
+export const COMPACT_RESUME_SECTIONS = [
+  "profiles",
+  "customFields",
+  "skills",
+  "languages",
+  "interests",
+] as const;
+export type CompactResumeSection = (typeof COMPACT_RESUME_SECTIONS)[number];
+
 export interface ReactiveResumeV5Metadata extends ReactiveResumeV5LooseObject {
   template: string;
+  compactSections?: CompactResumeSection[];
   layout: ReactiveResumeV5MetadataLayout;
   css: ReactiveResumeV5MetadataCss;
   stylesheet?: ReactiveResumeV5Stylesheet;

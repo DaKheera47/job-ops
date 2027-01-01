@@ -181,6 +181,23 @@ describe("latex resume renderer", () => {
     expect(latex).toContain("\\section{Habilidades técnicas}");
   });
 
+  it("flows compact interests without changing the language list", async () => {
+    const output = buildLatexDocument(
+      {
+        ...baseDocument,
+        compactSections: ["interests"],
+        interests: [
+          { name: "Chess", keywords: [] },
+          { name: "Hiking", keywords: [] },
+        ],
+        languages: [{ language: "Dutch" }, { language: "French" }],
+      },
+      "__BODY__",
+    );
+    expect(output).toMatch(/Chess.*textperiodcentered.*Hiking/);
+    expect(output).not.toMatch(/Dutch.*French/);
+  });
+
   it("respects custom core section ordering", () => {
     const latex = buildLatexDocument(
       {
