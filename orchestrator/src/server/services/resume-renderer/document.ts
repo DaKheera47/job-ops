@@ -90,6 +90,7 @@ const LATEX_RESUME_SECTION_TITLES: Record<
 };
 
 const ORDERABLE_SECTION_KEYS = [
+  "basics-custom-fields",
   "profiles",
   "experience",
   "education",
@@ -247,6 +248,9 @@ function getOrderedSectionKeys(
       order.push(key as LatexResumeOrderedSectionKey);
     }
   }
+
+  if (!order.includes("basics-custom-fields"))
+    order.unshift("basics-custom-fields");
 
   for (const key of ORDERABLE_SECTION_KEYS) {
     if (!order.includes(key)) {

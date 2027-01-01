@@ -128,23 +128,25 @@ export const DESIGN_RESUME_ICON_GROUPS: DesignResumeNavGroup[] = [
         description: "Resume photo and picture presentation.",
         icon: ImageIcon,
       },
-      {
-        id: "basics-custom-fields",
-        label: "Custom Fields",
-        description: "Extra links or short details near your contact info.",
-        icon: ListPlus,
-      },
     ],
   },
   {
     id: "sections",
     label: "Resume Sections",
-    items: ITEM_DEFINITIONS.map((definition) => ({
-      id: definition.key,
-      label: definition.title,
-      description: definition.description,
-      icon: SECTION_ICON_BY_ID[definition.key] ?? BookOpen,
-    })),
+    items: [
+      {
+        id: "basics-custom-fields",
+        label: "Custom Fields",
+        description: "Extra links or short details.",
+        icon: ListPlus,
+      },
+      ...ITEM_DEFINITIONS.map((definition) => ({
+        id: definition.key,
+        label: definition.title,
+        description: definition.description,
+        icon: SECTION_ICON_BY_ID[definition.key] ?? BookOpen,
+      })),
+    ],
   },
 ];
 

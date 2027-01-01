@@ -82,6 +82,7 @@ export interface LatexResumeSectionTitles {
 }
 
 export type LatexResumeOrderedSectionKey =
+  | "basics-custom-fields"
   | "profiles"
   | "experience"
   | "education"

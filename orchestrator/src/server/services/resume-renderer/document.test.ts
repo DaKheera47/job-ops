@@ -2,6 +2,21 @@ import { describe, expect, it } from "vitest";
 import { normalizeResumeJsonToLatexDocument } from "./document";
 
 describe("normalizeResumeJsonToLatexDocument", () => {
+  it("keeps custom fields first unless the layout places them elsewhere", () => {
+    const ordered = (main: string[]) =>
+      normalizeResumeJsonToLatexDocument({
+        metadata: { layout: { pages: [{ main }] } },
+      }).sectionOrder;
+    expect(ordered(["skills"])?.slice(0, 2)).toEqual([
+      "basics-custom-fields",
+      "skills",
+    ]);
+    expect(ordered(["skills", "basics-custom-fields"])?.slice(0, 2)).toEqual([
+      "skills",
+      "basics-custom-fields",
+    ]);
+  });
+
   it("keeps every editable Resume Studio section in the renderer model", () => {
     const document = normalizeResumeJsonToLatexDocument({
       picture: {
