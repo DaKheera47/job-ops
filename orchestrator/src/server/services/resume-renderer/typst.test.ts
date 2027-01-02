@@ -195,6 +195,24 @@ describe("typst resume renderer", () => {
     expect(typst).toContain("= Habilidades técnicas");
   });
 
+  it("flows compact interests without changing the language list", async () => {
+    const output = buildTypstDocument(
+      {
+        ...baseDocument,
+        compactSections: ["interests"],
+        interests: [
+          { name: "Chess", keywords: [] },
+          { name: "Hiking", keywords: [] },
+        ],
+        languages: [{ language: "Dutch" }, { language: "French" }],
+      },
+      "__BODY__",
+      await readNativeThemeTokens("classic"),
+    );
+    expect(output).toMatch(/Chess.*·.*Hiking/);
+    expect(output).not.toMatch(/Dutch.*French/);
+  });
+
   it("respects custom core section ordering", async () => {
     const tokens = await readNativeThemeTokens("classic");
     const typst = buildTypstDocument(
@@ -525,6 +543,7 @@ describe("typst resume renderer", () => {
       await renderTypstPdf({
         document: {
           ...baseDocument,
+          compactSections: ["languages", "skills", "profiles"],
           profileItems: [
             {
               network: "LinkedIn",

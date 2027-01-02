@@ -1,3 +1,4 @@
+import { COMPACT_RESUME_SECTIONS } from "@shared/types";
 import { z } from "zod";
 
 const templateNames = [
@@ -489,6 +490,7 @@ export const typographySchema = z.object({
 
 export const metadataSchema = z.object({
   template: templateSchema.catch("onyx"),
+  compactSections: z.array(z.enum(COMPACT_RESUME_SECTIONS)).optional(),
   layout: layoutSchema,
   css: cssSchema.catch(defaultCss),
   stylesheet: stylesheetSchema.optional(),

@@ -9,9 +9,11 @@ import type {
   DesignResumeJson,
   ResumeProjectsSettings,
 } from "@shared/types";
+import { COMPACT_RESUME_SECTIONS } from "@shared/types";
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Accordion } from "@/components/ui/accordion";
+import { Switch } from "@/components/ui/switch";
 import { bucketCount, trackProductEvent } from "@/lib/analytics";
 import {
   BasicsCustomFieldsSection,
@@ -386,6 +388,48 @@ export function DesignResumeRail({
     });
   };
 
+  const compactId = useId();
+  const compactControl = (section: string, title: string) => {
+    const key = COMPACT_RESUME_SECTIONS.find(
+      (candidate) => candidate === section,
+    );
+    if (!key) return null;
+    return (
+      <label
+        htmlFor={`${compactId}-${key}`}
+        className="flex w-full cursor-pointer items-center justify-between gap-3"
+      >
+        <span>
+          <span className="block text-sm font-medium">Compact layout</span>
+          <span className="block text-xs text-muted-foreground">
+            Show entries side by side, wrapping onto the next line.
+          </span>
+        </span>
+        <Switch
+          id={`${compactId}-${key}`}
+          aria-label={`Compact layout for ${title}`}
+          checked={
+            draft.resumeJson.metadata?.compactSections?.includes(key) ?? false
+          }
+          onCheckedChange={(checked) =>
+            onUpdateResumeJson((current) => {
+              const selected = new Set(current.metadata?.compactSections);
+              if (checked) selected.add(key);
+              else selected.delete(key);
+              return {
+                ...current,
+                metadata: {
+                  ...current.metadata,
+                  compactSections: [...selected],
+                },
+              };
+            })
+          }
+        />
+      </label>
+    );
+  };
+
   const getListSectionProps = (definition: ItemDefinition) => {
     const section = (asRecord(sections[definition.key]) ?? {}) as Record<
       string,
@@ -397,6 +441,7 @@ export function DesignResumeRail({
 
     return {
       definition,
+      compactControl: compactControl(definition.key, definition.title),
       items,
       onAdd: () => onOpenDialog(definition, null),
       onEdit: (index: number) => onOpenDialog(definition, index),
@@ -486,6 +531,7 @@ export function DesignResumeRail({
       case "basics-custom-fields":
         return (
           <BasicsCustomFieldsSection
+            compactControl={compactControl("customFields", customFieldsTitle)}
             title={customFieldsTitle}
             customFields={customFields}
             onUpdateTitle={updateCustomFieldsTitle}
@@ -554,6 +600,7 @@ export function DesignResumeRail({
         badge={customFields.length === 0 ? "Empty" : `${customFields.length}`}
       >
         <BasicsCustomFieldsSection
+          compactControl={compactControl("customFields", customFieldsTitle)}
           title={customFieldsTitle}
           customFields={customFields}
           onUpdateTitle={updateCustomFieldsTitle}

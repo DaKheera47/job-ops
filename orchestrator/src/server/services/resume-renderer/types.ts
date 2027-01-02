@@ -1,5 +1,6 @@
 import type {
   ChatStyleManualLanguage,
+  CompactResumeSection,
   PdfPaperSize,
   TypstTheme,
 } from "@shared/types";
@@ -115,6 +116,7 @@ export interface LatexResumeDocument {
   publications: LatexResumeEntry[];
   volunteer: LatexResumeEntry[];
   references: LatexResumeEntry[];
+  compactSections?: CompactResumeSection[];
   sectionOrder?: LatexResumeOrderedSectionKey[];
   sectionTitles?: LatexResumeSectionTitles;
 }

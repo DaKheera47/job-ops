@@ -53,6 +53,10 @@ Current v1 scope:
 - export of the stored RR v5 document
 - PDF preview and PDF download using the selected renderer
 
+### Fit short entries on fewer lines
+
+Open **Languages**, **Interests**, **Skills**, **Custom Fields**, or **Profiles** and turn on **Compact layout** above the entries. The preview and PDF separate entries with a middle dot and wrap when the line fills. Each section saves its own setting, off by default. LaTeX already shows profiles inline in the contact header.
+
 ## Common problems
 
 - Import button fails:

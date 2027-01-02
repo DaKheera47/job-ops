@@ -340,32 +340,35 @@ function renderEntrySection(args: {
 function renderSkillsSection(document: LatexResumeDocument): string {
   if (document.skillGroups.length === 0) return "";
   const titles = document.sectionTitles ?? getLatexResumeSectionTitles();
-  const items = document.skillGroups
-    .map((group) => {
-      const keywords = group.keywords.map((keyword) =>
-        escapeForCommand(keyword),
-      );
-      const keywordsText = keywords.join(", ");
-      return `     \\textbf{${escapeForCommand(group.name)}}{: ${keywordsText}} \\\\`;
-    })
-    .join("\n");
+  const items = document.skillGroups.map((group) => {
+    const keywords = group.keywords.map((keyword) => escapeForCommand(keyword));
+    const keywordsText = keywords.join(", ");
+    return `\\textbf{${escapeForCommand(group.name)}}{: ${keywordsText}}`;
+  });
+  if (document.compactSections?.includes("skills"))
+    return renderLineSection(titles.skills, items, true);
   return [
     `\\section{${escapeForCommand(titles.skills)}}`,
     " \\begin{itemize}[leftmargin=0.15in, label={}]",
     "    \\small{\\item{",
-    items,
+    items.map((item) => `     ${item} \\\\`).join("\n"),
     "    }}",
     " \\end{itemize}",
     "",
   ].join("\n");
 }
 
-function renderLineSection(title: string, lines: string[]): string {
+function renderLineSection(
+  title: string,
+  lines: string[],
+  compact = false,
+): string {
   if (lines.length === 0) return "";
+  const rows = compact ? [lines.join(" \\textperiodcentered{} ")] : lines;
   return [
     `\\section{${escapeForCommand(title)}}`,
     " \\begin{itemize}[leftmargin=0.15in, label={}]",
-    ...lines.map((line) => `    \\small{\\item{${line}}}`),
+    ...rows.map((line) => `    \\small{\\item{${line}}}`),
     " \\end{itemize}",
     "",
   ].join("\n");
@@ -390,7 +393,11 @@ function renderCustomFieldsSection(document: LatexResumeDocument): string {
       return `\\textbf{${escapeForCommand(item.title)}}{: ${value}}`;
     },
   );
-  return renderLineSection(titles.customFields, lines);
+  return renderLineSection(
+    titles.customFields,
+    lines,
+    document.compactSections?.includes("customFields"),
+  );
 }
 
 function renderLanguagesSection(document: LatexResumeDocument): string {
@@ -408,7 +415,11 @@ function renderLanguagesSection(document: LatexResumeDocument): string {
       ? `\\textbf{${escapeForCommand(item.language)}}{: ${detail}}`
       : `\\textbf{${escapeForCommand(item.language)}}`;
   });
-  return renderLineSection(titles.languages, lines);
+  return renderLineSection(
+    titles.languages,
+    lines,
+    document.compactSections?.includes("languages"),
+  );
 }
 
 function renderInterestsSection(document: LatexResumeDocument): string {
@@ -420,7 +431,11 @@ function renderInterestsSection(document: LatexResumeDocument): string {
       ? `\\textbf{${escapeForCommand(item.name)}}{: ${keywords.join(", ")}}`
       : `\\textbf{${escapeForCommand(item.name)}}`;
   });
-  return renderLineSection(titles.interests, lines);
+  return renderLineSection(
+    titles.interests,
+    lines,
+    document.compactSections?.includes("interests"),
+  );
 }
 
 function renderPictureBlock(document: LatexResumeDocument): string {

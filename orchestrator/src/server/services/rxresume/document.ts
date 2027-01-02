@@ -412,7 +412,7 @@ function buildMetadata(
 
   return {
     ...metadataSchema
-      .pick({ stylesheet: true, styleRules: true })
+      .pick({ compactSections: true, stylesheet: true, styleRules: true })
       .parse(metadata),
     template: pickTemplate(metadata.template),
     layout: {

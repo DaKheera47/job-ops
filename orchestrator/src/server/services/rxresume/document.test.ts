@@ -38,6 +38,19 @@ function mergeV5Documents(
 }
 
 describe("prepareReactiveResumeV5DocumentForExternalUse", () => {
+  it("preserves compact layout preferences through normalization and export", () => {
+    const normalized = normalizeReactiveResumeV5Document({
+      metadata: { compactSections: ["interests", "languages"] },
+    });
+    const exported = prepareReactiveResumeV5DocumentForExternalUse(
+      normalized,
+    ) as V5ResumeData;
+    expect(exported.metadata.compactSections).toEqual([
+      "interests",
+      "languages",
+    ]);
+  });
+
   it("preserves semantic styles through template merging and export", () => {
     const template = buildV5Document();
     const stylesheet: NonNullable<V5ResumeData["metadata"]["stylesheet"]> = {
